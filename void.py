@@ -40,7 +40,8 @@ HEIGHT_GATE = 0.7
 right_legs = ["R1", "R2", "R3", "R4"]
 left_legs  = ["L1", "L2", "L3", "L4"]
 
-all_legs = right_legs + left_legs
+#This matches the leg order in the coursework
+all_legs = ["L1", "L2", "L3", "L4", "R4", "R3", "R2", "R1"]  
 
 
 # =========================================================
