@@ -29,7 +29,7 @@ W_SURVIVAL     = 5.0    # stay up for the whole gait
 W_FORWARD      = 1.0    # small bonus for moving forward while upright
 W_DRIFT        = 0.5    # small penalty for sideways drift
 FALL_Z         = 0.15   # below this the spider counts as collapsed (tune!)
-STEPS_PER_VECTOR = 10    
+STEPS_PER_VECTOR = 5    # same as the original loops
 HEIGHT_GATE = 0.7
 
 
@@ -223,7 +223,7 @@ left_hip = TARGET_ANGLES["L"]["hip_joint"]
 joints = [right_thigh, right_knee, right_hip, left_thigh, left_knee, left_hip]
 
 # ---------------------------------------------------------
-self_node = robot.getSelf()  #getFromDef("SPIDER_ROOT")
+self_node = robot.getSelf() #getFromDef("SPIDER_ROOT")
 trans_field = self_node.getField("translation")
 rot_field = self_node.getField("rotation")
 
@@ -231,22 +231,6 @@ START_TRANS = list(trans_field.getSFVec3f())
 START_ROT = list(rot_field.getSFRotation())
 STAND_Z = current_z
 STAND_HEIGHT = STAND_Z
-
-
-VECTOR_LEG_ORDER = ["L1", "L2", "L3", "L4", "R4", "R3", "R2", "R1"]
-JOINT_ORDER = ["hip_joint", "thigh_joint", "knee_joint"]
-
-
-def set_pose_from_vector(vector):
-    """Apply one complete 24-angle pose in the coursework's leg order."""
-    if len(vector) != 24:
-        raise ValueError(f"Expected 24 joint angles, got {len(vector)}")
-
-    for leg_index, leg in enumerate(VECTOR_LEG_ORDER):
-        for joint_index, joint_type in enumerate(JOINT_ORDER):
-            motors[f"{leg}_{joint_type}"].setPosition(
-                vector[leg_index * 3 + joint_index]
-            )
 
 def reset_to_standing():
     self_node.resetPhysics()
@@ -299,13 +283,16 @@ dist_fitnesses = []
 
 #------------------------------------------------
 for idx, individual in enumerate(pop):
-    reset_to_standing()
     start_x = gps.getValues()[0]
 
     for vector in individual:
-        set_pose_from_vector(vector)
+        j = 0
+        for leg in all_legs:
+            for joint_type in ["hip_joint", "thigh_joint", "knee_joint"]:
+                motors[f"{leg}_{joint_type}"].setPosition(vector[j])
+                j += 1
 
-        for _ in range(STEPS_PER_VECTOR):
+        for _ in range(5):
             if robot.step(timestep) == -1:
                 exit()
 
@@ -360,9 +347,13 @@ def evaluate(individual):
     start_x = gps.getValues()[0]
 
     for vector in individual:
-        set_pose_from_vector(vector)
+        j = 0
+        for leg in all_legs:
+            for joint_type in ["hip_joint", "thigh_joint", "knee_joint"]:
+                motors[f"{leg}_{joint_type}"].setPosition(vector[j])
+                j += 1
 
-        for _ in range(STEPS_PER_VECTOR):
+        for _ in range(5):
             if robot.step(timestep) == -1:
                 exit()
 
@@ -438,22 +429,18 @@ def evaluate_height_first(individual):
     fallen = False
 
     for vector in individual:
-        set_pose_from_vector(vector)
-        vector_completed = True
+        j = 0
+        for leg in all_legs:
+            for joint_type in ["hip_joint", "thigh_joint", "knee_joint"]:
+                motors[f"{leg}_{joint_type}"].setPosition(vector[j])
+                j += 1
 
         for _ in range(STEPS_PER_VECTOR):
             if robot.step(timestep) == -1:
                 exit()
             height_samples.append(gps.getValues()[2])
-            # if height_samples[-1] < FALL_Z:
-            #     fallen = True
-            #     vector_completed = False
-            #     break
 
-        if vector_completed:
-            vectors_done += 1
-        if fallen:
-            break
+        vectors_done += 1
 
     end = gps.getValues()
 
@@ -465,6 +452,8 @@ def evaluate_height_first(individual):
     capped = [min(max(z, 0.0), STAND_HEIGHT) for z in height_samples]
     height_score = (sum(capped) / len(capped)) / STAND_HEIGHT
     survival     = vectors_done / len(individual)
+    if fallen:
+        survival = (vectors_done - 1) / len(individual)
 
     forward = end[0] - start[0]
     drift   = abs(end[1] - start[1])
@@ -561,8 +550,12 @@ print("Replaying best individual...")
 reset_to_standing()
 while True:                
     for vector in best:
-        set_pose_from_vector(vector)
-        for _ in range(STEPS_PER_VECTOR):
+        j = 0
+        for leg in all_legs:
+            for joint_type in ["hip_joint", "thigh_joint", "knee_joint"]:
+                motors[f"{leg}_{joint_type}"].setPosition(vector[j])
+                j += 1
+        for _ in range(5):
             if robot.step(timestep) == -1:
                 exit()
                 
