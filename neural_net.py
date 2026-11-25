@@ -1,5 +1,6 @@
 import numpy as np
-
+from pathlib import Path
+import ast   ##temp
 
 class ScratchMLP:
     """A one-hidden-layer MLP trained with mini-batch gradient descent."""
@@ -63,7 +64,15 @@ t = np.linspace(0, 1, steps, endpoint=False)[:, None]
 X = np.hstack([t, np.sin(2 * np.pi * t), np.cos(2 * np.pi * t)])  # shape: (300, 3)
 
 # Replace this placeholder with a saved GA gait array of shape (300, 24).
-Y = np.zeros((steps, 24), dtype=np.float64)
+# #Y = np.load(Path(__file__).with_name("best_gait.npy"))    #Y = np.zeros((steps, 24), dtype=np.float64)
+
+Y = np.asarray(
+    ast.literal_eval(Path(__file__).with_name("best_gait.txt").read_text()),
+    dtype=np.float64,
+)
+
+if Y.shape != (steps, 24):
+    raise ValueError(f"Expected gait shape {(steps, 24)}, got {Y.shape}")
 
 model = ScratchMLP(input_dim=X.shape[1], hidden_dim=128, output_dim=24, lr=0.02)
 losses = []
