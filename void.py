@@ -2,6 +2,8 @@ import math
 from controller import Robot
 from controller import Supervisor
 import random
+import numpy as np
+from pathlib import Path
 
 # =========================================================
 # INITIALISE ROBOT
@@ -17,7 +19,7 @@ timestep = int(robot.getBasicTimeStep())
 
 TARGET_Z = 0.300
 pop_size = 30
-GENERATIONS = 250
+GENERATIONS = 100
 TOURNAMENT_SIZE = 3
 CROSSOVER_RATE = 1.0 # chance to breed currently 100% but can be changed
 MUTATION_RATE = 0.05 # chance to be mutated currently 2%
@@ -542,7 +544,9 @@ for generation in range(1, GENERATIONS + 1):
 print("")
 print(f"Evolution finished. Best fitness = {ga_best_fitness:.4f}")
 
-best = ga_best_individual 
+best = ga_best_individual
+print(best)
+np.save(Path(__file__).with_name("best_gait.npy"), np.asarray(best, dtype=np.float64)) 
 
 # ---------------------------------------------------------
 # Replay the best gait
