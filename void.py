@@ -47,10 +47,7 @@ nn_compare_pytorch = True # compare against PyTorch
 nn_test = True # comapre GA and NN fitnesses in simulation
 
 # ========================= ROBOT / LEGS =========================
-# for variables
-##block above the function or loop ////////////////////////////////////////////
-
-# describe what this whole thing does 
+# This section defines the legs and joints of the spider, and sets up a Webots python controller, which enables it to be control the spider's movement and read values such as height and joint limits
 
 
 robot = Supervisor() # creates a controller which can control the physics 
