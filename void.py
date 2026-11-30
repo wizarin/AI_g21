@@ -7,7 +7,7 @@ import numpy as np
 from controller import Supervisor
 
 # ========================= GA SETTINGS (all tunable) =========================
-state = random(randint(1,1000) # creates a random number for the simulation seed
+state = random.randint(1,1000) # creates a random number for the simulation seed
 pop_size = 30 # population size
 generations = 10 # number of generations
 tournament_size = 3 # number of participants in a tournament
@@ -48,18 +48,28 @@ nn_compare_pytorch = True # compare against PyTorch
 nn_test = True # run GA gait and NN gait in simulation and compare fitness
 
 # ========================= ROBOT / LEGS =========================
-robot = Supervisor()
-timestep = int(robot.getBasicTimeStep())
-robot.simulationSetMode(Supervisor.SIMULATION_MODE_FAST)  # much faster evolution
+# for variables
+##block above the function or loop ////////////////////////////////////////////
 
-leg_order = ["L1", "L2", "L3", "L4", "R4", "R3", "R2", "R1"]
-joints = ["hip_joint", "thigh_joint", "knee_joint"]       # a, b, c in the brief
+# describe what this whole thing does 
 
-standing_pos = {"R": [0.0, 1.0, -0.5], "L": [0.0, -1.0, 0.5]}
 
-gps = robot.getDevice("gps")
+robot = Supervisor() # creates a controller which can control the physics 
+timestep = int(robot.getBasicTimeStep()) # gets the simularion step duration
+robot.simulationSetMode(Supervisor.SIMULATION_MODE_FAST)  # sets the simulation to a faster running speed
+
+leg_order = ["L1", "L2", "L3", "L4", "R4", "R3", "R2", "R1"] # defines the order of the legss
+joints = ["hip_joint", "thigh_joint", "knee_joint"] # defines the joints which pair with each leg e.g. L1 hip, L2 thigh, L3 knee, L2 hip, etc 
+
+standing_pos = {"R": [0.0, 1.0, -0.5], "L": [0.0, -1.0, 0.5]} # sets the default standing position (in radians) for all legs
+
+# Retreives gps from robot to use in simulation and enables it with the timestep so that it updates with each step
+gps = robot.getDevice("gps")  
 gps.enable(timestep)
 
+
+# Cycles through each leg and pairs it with a joint. It then gets stored in motors with a max velocity of 1.5.
+# It raises an error if leg and joint pair cannot be found 
 motors = {}
 for leg in leg_order:
     for jt in joints:
@@ -70,8 +80,10 @@ for leg in leg_order:
         motor.setVelocity(1.5)
         motors[f"{leg}_{jt}"] = motor
 
-# Real joint limits come from the Webots motors, so the GA never requests an
-# angle the motor would reject ("too big requested position" warnings).
+# Real joint limits come from the Webots motors, so the GA never requests an angle the motor would reject ("too big requested position" warnings).
+
+# Finds the min and max limits for each Webots motor and reduces it by 0.02 to avoid going out of range before adding it to limits
+# If no limits can be found it is set to -1.57 and 1.57
 limit_margin = 0.02
 limits = {}
 for leg_index in range(len(leg_order)):
@@ -89,7 +101,8 @@ for leg_index in range(len(leg_order)):
             max_pos = 1.57
             
         limits[(leg_index, joint_index)] = (min_pos + limit_margin, max_pos - limit_margin)
-          
+
+# Converts the limits into a human-readable format and outputs them. Values rounded to 2dp
 output_limits = {}
 for key, value in limits.items():
     leg_name = leg_order[key[0]]
@@ -97,14 +110,16 @@ for key, value in limits.items():
     joint_label = leg_name + "_" + joint_name    
     rounded_values = (round(value[0], 2), round(value[1], 2))
     output_limits[joint_label] = rounded_values
-    
 print("Joint limits:", output_limits)
 
+
+# Advances the simulation by n timesteps and exits if it equals -1
 def step(n=1):
     for _ in range(n):
         if robot.step(timestep) == -1:
             raise SystemExit
 
+# Takes the list of vectors from the GA and applies each value to a leg in the corresponding order
 def apply_vector(vec):
     vector_index = 0
 
@@ -116,6 +131,7 @@ def apply_vector(vec):
             motor.setPosition(position)
             vector_index = vector_index + 1
 
+# Cycles through the legs and assigns them values for the standing position
 def set_standing():
     for leg in leg_order:
         leg_positions = standing_pos[leg[0]]
@@ -126,25 +142,27 @@ def set_standing():
             motor = motors[motor_name]
             motor.setPosition(angle)
 
-set_standing()
-step(int(3000 / timestep))
-standing_height = gps.getValues()[2]
+set_standing() # Sets to standing position
+step(int(3000 / timestep)) # steps for 3 seconds so robot can settle
+standing_height = gps.getValues()[2] # Fetches z coordinate and prints below
 print(f"Standing height Z = {standing_height:.4f} m")
 
+# Retrieves the top level node of the spider robot and assigns its translation and rotation to start_t and start_r
 body = robot.getFromDef("SPIDER_ROOT")
 trans_f = body.getField("translation")
 rot_f = body.getField("rotation")
 start_t = list(trans_f.getSFVec3f())
 start_r = list(rot_f.getSFRotation())
 
+# This resets the spider to a standing position. The spider is spawned at its original translation with its original rotation but 5cm higher so that it doesn't fall through the floor. 
 def reset_to_standing():
-    body.resetPhysics()
+    body.resetPhysics() # removes any forces or momentum from the spider so that it does not interfere with the spiders movement.   
     new_position = [start_t[0], start_t[1], start_t[2] + 0.05]
     trans_f.setSFVec3f(new_position)
     rot_f.setSFRotation(start_r)
     body.resetPhysics()
     set_standing()
-    step(int(1500 / timestep))
+    step(int(1500 / timestep)) 
 
 # ========================= ENCODING =========================
 n_genes = 8 * 3 * 3 + 1
