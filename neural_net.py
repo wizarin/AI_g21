@@ -1,95 +1,130 @@
-import numpy as np
 from pathlib import Path
-import ast   ##temp
+import matplotlib.pyplot as plt
+import numpy as np
+
 
 class ScratchMLP:
-    """A one-hidden-layer MLP trained with mini-batch gradient descent."""
+    """Two-hidden-layer MLP trained with mini-batch gradient descent."""
 
-    def __init__(self, input_dim, hidden_dim, output_dim, lr=0.01, seed=42):
-        # A local seeded generator makes the initial weights reproducible.
+    def __init__(self, input_dim, hidden1_dim, hidden2_dim, output_dim, lr=0.02, seed=42):
         rng = np.random.default_rng(seed)
         self.lr = lr
 
-        # Xavier/Glorot initialization keeps activations and gradients at
-        # reasonable scales as values pass through each layer.
-        limit1 = np.sqrt(6.0 / (input_dim + hidden_dim))
-        self.W1 = rng.uniform(-limit1, limit1, (input_dim, hidden_dim))
-        self.b1 = np.zeros((1, hidden_dim))
+        # Xavier/Glorot initialization for tanh activations
+        lim1 = np.sqrt(6.0 / (input_dim + hidden1_dim))
+        self.W1 = rng.uniform(-lim1, lim1, (input_dim, hidden1_dim))
+        self.b1 = np.zeros((1, hidden1_dim))
 
-        limit2 = np.sqrt(6.0 / (hidden_dim + output_dim))
-        self.W2 = rng.uniform(-limit2, limit2, (hidden_dim, output_dim))
-        self.b2 = np.zeros((1, output_dim))
+        lim2 = np.sqrt(6.0 / (hidden1_dim + hidden2_dim))
+        self.W2 = rng.uniform(-lim2, lim2, (hidden1_dim, hidden2_dim))
+        self.b2 = np.zeros((1, hidden2_dim))
+
+        lim3 = np.sqrt(6.0 / (hidden2_dim + output_dim))
+        self.W3 = rng.uniform(-lim3, lim3, (hidden2_dim, output_dim))
+        self.b3 = np.zeros((1, output_dim))
 
     def forward(self, X):
-        # Map inputs to hidden activations, then produce continuous outputs.
         self.X = X
         self.Z1 = X @ self.W1 + self.b1
         self.A1 = np.tanh(self.Z1)
-        self.Y_hat = self.A1 @ self.W2 + self.b2  # linear output for joint angles
+
+        self.Z2 = self.A1 @ self.W2 + self.b2
+        self.A2 = np.tanh(self.Z2)
+
+        # Linear output layer for unconstrained continuous joint angles
+        self.Y_hat = self.A2 @ self.W3 + self.b3
         return self.Y_hat
 
     @staticmethod
     def mse_loss(Y_pred, Y_true):
-        # Mean squared error over all samples and output values.
-        return np.mean((Y_pred - Y_true) ** 2)
+        return float(np.mean((Y_pred - Y_true) ** 2))
 
     def backward(self, Y_pred, Y_true):
-        # Compute parameter gradients for this batch, then update the weights.
         batch_size = Y_true.shape[0]
 
-        # Derivative of MSE with respect to the predictions.
         dY_hat = (2.0 / batch_size) * (Y_pred - Y_true)
 
-        # Gradients for the output layer's weights and biases.
-        dW2 = self.A1.T @ dY_hat
-        db2 = np.sum(dY_hat, axis=0, keepdims=True)
+        dW3 = self.A2.T @ dY_hat
+        db3 = np.sum(dY_hat, axis=0, keepdims=True)
 
-        # Backprop through tanh: d/dz tanh(z) = 1 - tanh(z)^2
-        dA1 = dY_hat @ self.W2.T
+        dA2 = dY_hat @ self.W3.T
+        dZ2 = dA2 * (1.0 - self.A2 ** 2)
+        dW2 = self.A1.T @ dZ2
+        db2 = np.sum(dZ2, axis=0, keepdims=True)
+
+        dA1 = dZ2 @ self.W2.T
         dZ1 = dA1 * (1.0 - self.A1 ** 2)
-
         dW1 = self.X.T @ dZ1
         db1 = np.sum(dZ1, axis=0, keepdims=True)
 
-        # Take a gradient-descent step in the direction that reduces loss.
+        self.W3 -= self.lr * dW3
+        self.b3 -= self.lr * db3
         self.W2 -= self.lr * dW2
         self.b2 -= self.lr * db2
         self.W1 -= self.lr * dW1
         self.b1 -= self.lr * db1
 
 
-# Example training data: phase features mapped to 24 joint-angle outputs.
+here = Path(__file__).parent
 steps = 300
 t = np.linspace(0, 1, steps, endpoint=False)[:, None]
-X = np.hstack([t, np.sin(2 * np.pi * t), np.cos(2 * np.pi * t)])  # shape: (300, 3)
+X = np.hstack([t, np.sin(2 * np.pi * t), np.cos(2 * np.pi * t)])
 
-Y = np.load(Path(__file__).with_name("best_gait.npy"))    
-
+Y = np.load(here / "best_gait.npy")
 if Y.shape != (steps, 24):
     raise ValueError(f"Expected gait shape {(steps, 24)}, got {Y.shape}")
 
-model = ScratchMLP(input_dim=X.shape[1], hidden_dim=128, output_dim=24, lr=0.02)
-losses = []
+# Train / validation split (80% train, 20% val)
+rng = np.random.default_rng(42)
+indices = rng.permutation(len(X))
+split = int(0.8 * len(X))
+train_idx, val_idx = indices[:split], indices[split:]
 
-# Shuffle each epoch and train on batches; record full-dataset loss afterward.
-for epoch in range(500):
-    perm = np.random.permutation(len(X))
-    for i in range(0, len(X), 32):
-        idx = perm[i:i + 32]
-        y_pred = model.forward(X[idx])
-        model.backward(y_pred, Y[idx])
+X_train, Y_train = X[train_idx], Y[train_idx]
+X_val, Y_val = X[val_idx], Y[val_idx]
 
-    full_pred = model.forward(X)
-    losses.append(model.mse_loss(full_pred, Y))
+baseline_val_mse = float(np.mean((Y_val - Y_train.mean(axis=0)) ** 2))
+print(f"Mean-predictor baseline Val MSE: {baseline_val_mse:.6f}")
 
-print(f"Final MSE loss: {losses[-1]:.6f}")
+model = ScratchMLP(
+    input_dim=X.shape[1],
+    hidden1_dim=128,
+    hidden2_dim=128,
+    output_dim=24,
+    lr=0.02,
+    seed=42,
+)
 
+epochs = 2000
+batch_size = 32
+train_losses = []
+val_losses = []
 
+for epoch in range(1, epochs + 1):
+    perm = rng.permutation(len(X_train))
+    for i in range(0, len(X_train), batch_size):
+        b_idx = perm[i:i + batch_size]
+        y_pred = model.forward(X_train[b_idx])
+        model.backward(y_pred, Y_train[b_idx])
 
+    train_losses.append(model.mse_loss(model.forward(X_train), Y_train))
+    val_losses.append(model.mse_loss(model.forward(X_val), Y_val))
 
-#
-# #Y = np.zeros((steps, 24), dtype=np.float64)
-# Y = np.asarray(
-#     ast.literal_eval(Path(__file__).with_name("best_gait.txt").read_text()),
-#     dtype=np.float64,
-# )
+    if epoch % 250 == 0 or epoch == 1:
+        print(
+            f"Epoch {epoch:4d}/{epochs} | "
+            f"Train MSE: {train_losses[-1]:.6f} | "
+            f"Val MSE: {val_losses[-1]:.6f}"
+        )
+
+plt.figure(figsize=(8, 4.5))
+plt.plot(train_losses, label="Train MSE")
+plt.plot(val_losses, label="Validation MSE")
+plt.xlabel("Epoch")
+plt.ylabel("MSE Loss (rad²)")
+plt.title("Scratch MLP Training & Validation Loss")
+plt.legend()
+plt.grid(True, alpha=0.3)
+plt.tight_layout()
+plt.savefig(here / "loss_curve.png", dpi=150)
+print(f"Saved loss plot to {here / 'loss_curve.png'}")
