@@ -145,3 +145,49 @@ for _ in range(1500):
         probe.backward(probe.forward(X[b]), Y_smooth[b])
 
 print(f"Smooth-target sanity-check MSE: {probe.mse_loss(probe.forward(X), Y_smooth):.6f}")
+
+# =========================================================
+# SAVE TRAINED MODEL WEIGHTS AND TRAINING HISTORY
+# =========================================================
+
+# Save trained parameters, loss history, and learning rate to a compressed NumPy archive.
+np.savez(
+    here / "scratch_mlp_model.npz",
+    W1=model.W1,
+    b1=model.b1,
+    W2=model.W2,
+    b2=model.b2,
+    W3=model.W3,
+    b3=model.b3,
+    train_losses=np.asarray(train_losses, dtype=np.float64),
+    val_losses=np.asarray(val_losses, dtype=np.float64),
+    lr=np.asarray([model.lr], dtype=np.float64),
+)
+print(f"Saved model to {here / 'scratch_mlp_model.npz'}")
+
+
+# =========================================================
+# PLOT PREDICTED VS. TARGET JOINT ANGLES
+# =========================================================
+
+# Run a forward pass over the full gait sequence to inspect all 24 predicted joint angles.
+Y_pred_full = model.forward(X)
+
+# Choose sample joint indices to compare NN predictions against raw GA targets.
+sample_joints = [0, 1, 2]
+fig, axes = plt.subplots(len(sample_joints), 1, figsize=(8, 6), sharex=True)
+
+for ax, j_idx in zip(axes, sample_joints):
+    # Plot raw GA angles as a dashed line and NN predictions as a solid line.
+    ax.plot(Y[:, j_idx], label="GA Target (rad)", linestyle="--", alpha=0.75)
+    ax.plot(Y_pred_full[:, j_idx], label="NN Prediction (rad)", linewidth=1.8)
+    ax.set_ylabel(f"Joint {j_idx} (rad)")
+    ax.grid(True, alpha=0.3)
+    ax.legend(loc="upper right")
+
+# Label the shared x-axis and save the comparison figure for coursework deliverables.
+axes[-1].set_xlabel("Gait Step")
+fig.suptitle("Predicted vs. Target Joint Angles Across Gait")
+plt.tight_layout()
+plt.savefig(here / "joint_predictions.png", dpi=150)
+print(f"Saved joint comparison plot to {here / 'joint_predictions.png'}")
