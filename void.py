@@ -1,571 +1,758 @@
 import math
-from controller import Robot
-from controller import Supervisor
+import json
+import csv
 import random
+import time
+import numpy as np
+from controller import Supervisor
 
-# =========================================================
-# INITIALISE ROBOT
-# =========================================================
-
-robot = Supervisor() # allows each run to be teleported to an upright position
-
-timestep = int(robot.getBasicTimeStep())
-
-# =========================================================
-# GA SETTINGS
-# =========================================================
-
-TARGET_Z = 0.300
+# ========================= GA SETTINGS (all tunable) =========================
+state = 42
 pop_size = 30
-GENERATIONS = 250
-TOURNAMENT_SIZE = 3
-CROSSOVER_RATE = 1.0 # chance to breed currently 100% but can be changed
-MUTATION_RATE = 0.05 # chance to be mutated currently 2%
-MUTATION_SIGMA = 0.15 # size of mutation 15%
-ELITE_COUNT = 2 # parent carried to the next generation  
+generations = 200
+tournament_size = 3
+crossover_rate = 0.9
+mutation_rate = 0.08       # per-gene probability
+sigma_start = 0.15       # fraction of gene range
+sigma_end = 0.03
+elites = 2
+patience = 30         # stop if no improvement for this many generations
+target_fitness = None
+n_vectors = 300        # length of the exported gait
+evaluation_vectors = 300        # reduce (e.g. 150) to speed up evolution
+vector_steps = 5
 
-W_HEIGHT_SCORE = 10.0   # main term: stay high
-W_SURVIVAL     = 5.0    # stay up for the whole gait
-W_FORWARD      = 1.0    # small bonus for moving forward while upright
-W_DRIFT        = 0.5    # small penalty for sideways drift
-FALL_Z         = 0.15   # below this the spider counts as collapsed (tune!)
-STEPS_PER_VECTOR = 5    # same as the original loops
-HEIGHT_GATE = 0.7
+# fitness weights
+f_height = 10
+f_survival = 5
+f_forward = 1
+f_drift = 0.5
+z_drop = 0.15
+height_gate = 0.7
 
+random.seed(state)
+np.random.seed(state)
 
-# =========================================================
-# LEGS
-# =========================================================
+# ========================= NN SETTINGS (Part 2, all tunable) =========================
+nn_hidden = [64, 64]   # hidden layer sizes
+nn_learning = 0.005      # Adam learning rate
+nn_epochs = 1000 # how many times it goes through the stack
+nn_batch = 32
+nn_samples = 240        # phases sampled over one stride
+nn_valid_fraction = 0.2        # held-out fraction (interpolation test)
+nn_gradient = True       # numerical gradient check of our backprop
+nn_compare_pytorch = True       # compare against PyTorch if installed
+nn_test = True      # run GA gait and NN gait in simulation and compare fitness
 
-right_legs = ["R1", "R2", "R3", "R4"]
-left_legs  = ["L1", "L2", "L3", "L4"]
+# ========================= ROBOT / LEGS =========================
+robot = Supervisor()
+timestep = int(robot.getBasicTimeStep())
+robot.simulationSetMode(Supervisor.SIMULATION_MODE_FAST)  # much faster evolution
 
-all_legs = right_legs + left_legs
+leg_order = ["L1", "L2", "L3", "L4", "R4", "R3", "R2", "R1"]
+joints = ["hip_joint", "thigh_joint", "knee_joint"]       # a, b, c in the brief
 
-
-# =========================================================
-# TARGET STANDING POSITION
-# =========================================================
-
-TARGET_ANGLES = {
-
-    "R": {
-        "hip_joint": 0.0,
-        "thigh_joint": 1.0,
-        "knee_joint": -0.5
-    },
-
-    "L": {
-        "hip_joint": 0.0,
-        "thigh_joint": -1.0,
-        "knee_joint": 0.5
-    }
-}
-
-
-# =========================================================
-# GPS
-# =========================================================
+standing_pos = {"R": [0.0, 1.0, -0.5], "L": [0.0, -1.0, 0.5]}
 
 gps = robot.getDevice("gps")
-
-if gps is None:
-    print("ERROR: GPS not found!")
-    exit()
-
 gps.enable(timestep)
 
-
-# =========================================================
-# MOTOR SETTINGS
-# =========================================================
-
-MOTOR_VELOCITY = 1.5
-
-# Small movement made each cycle.
-#
-# 0.5 degrees is deliberately small so that we can
-# observe the effect on the actual robot height.
-#
-LOWER_STEP = math.radians(0.5)
-
-
-# =========================================================
-# GET MOTORS
-# =========================================================
-
 motors = {}
+for leg in leg_order:
+    for jt in joints:
+        motor = robot.getDevice(f"{leg}_{jt}")
+        if motor is None:
+            print(f"WARNING: motor {leg}_{jt} not found")
+            continue
+        motor.setVelocity(1.5)
+        motors[f"{leg}_{jt}"] = motor
 
-for side, leg_list in [
-    ("R", right_legs),
-    ("L", left_legs)
-]:
+# Real joint limits come from the Webots motors, so the GA never requests an
+# angle the motor would reject ("too big requested position" warnings).
+limit_margin = 0.02
+limits = {}
+for leg_index in range(len(leg_order)):
+    leg_name = leg_order[leg_index]
+    
+    for joint_index in range(len(joints)):
+        joint_name = joints[joint_index]        
+        motor_name = leg_name + "_" + joint_name
+        motor = motors[motor_name]        
+        min_pos = motor.getMinPosition()
+        max_pos = motor.getMaxPosition()
+        
+        if min_pos == 0 and max_pos == 0:
+            min_pos = -1.57
+            max_pos = 1.57
+            
+        limits[(leg_index, joint_index)] = (min_pos + limit_margin, max_pos - limit_margin)
+          
+output_limits = {}
+for key, value in limits.items():
+    leg_name = leg_order[key[0]]
+    joint_name = joints[key[1]]    
+    joint_label = leg_name + "_" + joint_name    
+    rounded_values = (round(value[0], 2), round(value[1], 2))
+    output_limits[joint_label] = rounded_values
+    
+print("Joint limits:", output_limits)
 
-    for leg in leg_list:
+def step(n=1):
+    for _ in range(n):
+        if robot.step(timestep) == -1:
+            raise SystemExit
 
-        for joint_type in [
-            "hip_joint",
-            "thigh_joint",
-            "knee_joint"
-        ]:
+def apply_vector(vec):
+    vector_index = 0
 
-            motor_name = f"{leg}_{joint_type}"
+    for leg in leg_order:
+        for joint in joints:
+            motor_name = leg + "_" + joint
+            motor = motors[motor_name]
+            position = vec[vector_index]
+            motor.setPosition(position)
+            vector_index = vector_index + 1
 
-            motor = robot.getDevice(motor_name)
+def set_standing():
+    for leg in leg_order:
+        leg_positions = standing_pos[leg[0]]
+        for index in range(len(joints)):
+            joint_name = joints[index]
+            angle = leg_positions[index]
+            motor_name = leg + "_" + joint_name
+            motor = motors[motor_name]
+            motor.setPosition(angle)
 
-            if motor:
+set_standing()
+step(int(3000 / timestep))
+standing_height = gps.getValues()[2]
+print(f"Standing height Z = {standing_height:.4f} m")
 
-                motors[motor_name] = motor
-                motor.setVelocity(MOTOR_VELOCITY)
-
-            else:
-
-                print(
-                    f"WARNING: Motor '{motor_name}' not found!"
-                )
-
-
-# =========================================================
-# SET INITIAL STANDING POSITION
-# =========================================================
-
-print("")
-print("==============================================")
-print("SETTING INITIAL STANDING POSITION")
-print("==============================================")
-
-
-for side, leg_list in [
-    ("R", right_legs),
-    ("L", left_legs)
-]:
-
-    angles = TARGET_ANGLES[side]
-
-    for leg in leg_list:
-
-        motors[
-            f"{leg}_hip_joint"
-        ].setPosition(
-            angles["hip_joint"]
-        )
-
-        motors[
-            f"{leg}_thigh_joint"
-        ].setPosition(
-            angles["thigh_joint"]
-        )
-
-        motors[
-            f"{leg}_knee_joint"
-        ].setPosition(
-            angles["knee_joint"]
-        )
-
-
-# =========================================================
-# WAIT FOR STANDING POSITION
-# =========================================================
-
-print("Waiting for standing position...")
-
-for _ in range(
-    int(3.0 * 1000 / timestep)
-):
-
-    if robot.step(timestep) == -1:
-        exit()
-
-
-# =========================================================
-# READ INITIAL GPS HEIGHT
-# =========================================================
-
-position = gps.getValues()
-
-current_z = position[2]
-
-print("")
-print("==============================================")
-print("INITIAL GPS POSITION")
-print("==============================================")
-print(
-    f"X = {position[0]:.4f} m"
-)
-print(
-    f"Y = {position[1]:.4f} m"
-)
-print(
-    f"Z = {position[2]:.4f} m"
-)
-
-print("")
-print(
-    f"Target Z = 0.3000 m"
-)
-print(
-    f"Current Z = {current_z:.4f} m"
-)
-
-
-# =========================================================
-# CURRENT JOINT TARGETS
-# =========================================================
-
-right_thigh = TARGET_ANGLES["R"]["thigh_joint"]
-right_knee = TARGET_ANGLES["R"]["knee_joint"]
-right_hip = TARGET_ANGLES["R"]["hip_joint"]
-
-left_thigh = TARGET_ANGLES["L"]["thigh_joint"]
-left_knee = TARGET_ANGLES["L"]["knee_joint"]
-left_hip = TARGET_ANGLES["L"]["hip_joint"]
-
-joints = [right_thigh, right_knee, right_hip, left_thigh, left_knee, left_hip]
-
-# ---------------------------------------------------------
-self_node = robot.getFromDef("SPIDER_ROOT")
-trans_field = self_node.getField("translation")
-rot_field = self_node.getField("rotation")
-
-START_TRANS = list(trans_field.getSFVec3f())
-START_ROT = list(rot_field.getSFRotation())
-STAND_Z = current_z
-STAND_HEIGHT = STAND_Z
+body = robot.getFromDef("SPIDER_ROOT")
+trans_f = body.getField("translation")
+rot_f = body.getField("rotation")
+start_t = list(trans_f.getSFVec3f())
+start_r = list(rot_f.getSFRotation())
 
 def reset_to_standing():
-    self_node.resetPhysics()
-    trans_field.setSFVec3f([START_TRANS[0], START_TRANS[1], START_TRANS[2] + 0.05])
-    rot_field.setSFRotation(START_ROT)
-    self_node.resetPhysics()
-    
-    for leg in all_legs:
-        side = "R" if leg in right_legs else "L"
-        for joint_type in ["hip_joint", "thigh_joint", "knee_joint"]:
-            motors[f"{leg}_{joint_type}"].setPosition(
-                TARGET_ANGLES[side][joint_type]
-            )
+    body.resetPhysics()
+    new_position = [start_t[0], start_t[1], start_t[2] + 0.05]
+    trans_f.setSFVec3f(new_position)
+    rot_f.setSFRotation(start_r)
+    body.resetPhysics()
+    set_standing()
+    step(int(1500 / timestep))
 
-    for _ in range(int(1.5 * 1000 / timestep)):
-        if robot.step(timestep) == -1:
-            exit()
+# ========================= ENCODING =========================
+n_genes = 8 * 3 * 3 + 1
+cycle_idx = n_genes - 1
+amp_max = 0.8
 
-# Saving the standing pose 
-# We can teleport back to it
-# ---------------------------------------------------------
+def joint_bounds(leg_i, joint_i):
+    return limits[(leg_i, joint_i)]
 
-# =========================================================
-# LOWER ROBOT
-# =========================================================
+def gene_bounds(i):
+    if i == cycle_idx:
+        return 1.0, 8.0
+    leg_i = i // 9
+    joint_i = (i // 3) % 3
+    p = i % 3
+    if p == 0:
+        bounds = joint_bounds(leg_i, joint_i)
+        return bounds
+    elif p == 1:
+        minimum_value = 0.0
+        maximum_value = amp_max
+        return minimum_value, maximum_value
+    else:
+        minimum_value = 0.0
+        maximum_value = 2 * math.pi
+        return minimum_value, maximum_value
 
-print("")
-print("==============================================")
-print("LOWERING ROBOT")
-print("==============================================")
-print("")
+def random_individual():
+    genes = []
+    for leg_index in range(len(leg_order)):
+        leg_name = leg_order[leg_index]
+        for joint_index in range(3):
+            lower_limit, upper_limit = joint_bounds(leg_index, joint_index)
+            standing_angle = standing_pos[leg_name[0]][joint_index]
+            random_offset = random.gauss(0, 0.15)
+            starting_position = standing_angle + random_offset
+            if starting_position < lower_limit:
+                starting_position = lower_limit
+            elif starting_position > upper_limit:
+                starting_position = upper_limit
+            amplitude = random.uniform(0.0, 0.5)
+            phase = random.uniform(0.0, 2 * math.pi)
+            genes.append(starting_position)
+            genes.append(amplitude)
+            genes.append(phase)
+    cycle_length = random.randint(2, 6)
+    genes.append(float(cycle_length))
+    return genes
 
-def pop_gen(pop_size, n_vectors=300):
-    pop = []
-    for _ in range(pop_size):
-        individual = []
-        for _ in range(n_vectors):
-            vector = []
-            for _ in range(8):                       
-                vector.append(random.randint(-157, 157) / 100)   
-                vector.append(random.randint(-157, 157) / 100)   
-                vector.append(random.randint(-200, 100) / 100) 
-            individual.append(vector)
-        pop.append(individual)
-    return pop
+def decode(g, n=n_vectors):
+    """Chromosome -> n x 24 gait (radians, brief order)."""
+    cycles = round(g[cycle_idx])
+    gait = []
+    for k in range(n):
+        current_vector = []
+        for leg_index in range(8):
+            for joint_index in range(3):
+                base_index = (leg_index * 3 + joint_index) * 3
+                offset = g[base_index]
+                amplitude = g[base_index + 1]
+                phase = g[base_index + 2]
+                angle = offset + (amplitude * math.sin((2 * math.pi * cycles * k / n_vectors) + phase))
+                lower_limit, upper_limit = joint_bounds(leg_index, joint_index)
+                if angle < lower_limit:
+                    angle = lower_limit
+                elif angle > upper_limit:
+                    angle = upper_limit
+                current_vector.append(angle)
+        gait.append(current_vector)
+    return gait
 
-pop = pop_gen(pop_size)
-
-dist_fitnesses = []
-
-#------------------------------------------------
-for idx, individual in enumerate(pop):
-    start_x = gps.getValues()[0]
-
-    for vector in individual:
-        j = 0
-        for leg in all_legs:
-            for joint_type in ["hip_joint", "thigh_joint", "knee_joint"]:
-                motors[f"{leg}_{joint_type}"].setPosition(vector[j])
-                j += 1
-
-        for _ in range(5):
-            if robot.step(timestep) == -1:
-                exit()
-
-    end_x = gps.getValues()[0]
-    dist_fit = end_x - start_x
-    dist_fitnesses.append(dist_fit)
-    print(f"Individual {idx}: fitness = {dist_fit:.4f}")
-
-# plays every random individual on the robot once
-# records how far each moved forward.
-#------------------------------------------------
-  
-#------------------------------------------------ 
-ranking = sorted(range(len(dist_fitnesses)),
-                 key=lambda i: dist_fitnesses[i],
-                 reverse=True)
-
-print("")
-print("Ranking (best to worst):")
-for rank, i in enumerate(ranking, start=1):
-    print(f"Rank {rank}. Individual {i}: fitness = {dist_fitnesses[i]:.4f}")
-
-ranked_pop = [pop[i] for i in ranking]
-best = ranked_pop[0]
-# ranks scores best to worst
-#------------------------------------------------
-
-# =========================================================
-# GENETIC ALGORITHM: BREEDING, CROSSOVER, MUTATION
-# =========================================================
-
-def gene_bounds(gene_index):
-    if gene_index % 3 == 2:       
-        return -2.00, 1.00
-    return -1.57, 1.57
-
-
-# ---------------------------------------------------------
-def evaluate(individual):
-
-    for leg in all_legs:
-        side = "R" if leg in right_legs else "L"
-        for joint_type in ["hip_joint", "thigh_joint", "knee_joint"]:
-            motors[f"{leg}_{joint_type}"].setPosition(
-                TARGET_ANGLES[side][joint_type]
-            )
-
-    for _ in range(int(1.0 * 1000 / timestep)):
-        if robot.step(timestep) == -1:
-            exit()
-
-    start_x = gps.getValues()[0]
-
-    for vector in individual:
-        j = 0
-        for leg in all_legs:
-            for joint_type in ["hip_joint", "thigh_joint", "knee_joint"]:
-                motors[f"{leg}_{joint_type}"].setPosition(vector[j])
-                j += 1
-
-        for _ in range(5):
-            if robot.step(timestep) == -1:
-                exit()
-
-    return gps.getValues()[0] - start_x
-    
-# Fitness evaluation. The legs are reset to the
-# standing pose 
-# ---------------------------------------------------------
-
-
-# ---------------------------------------------------------
-# Tournament selection
-# ---------------------------------------------------------
-
-def tournament_select(population, fitnesses, k=TOURNAMENT_SIZE):
-    contenders = random.sample(range(len(population)), k)
-    winner = max(contenders, key=lambda i: fitnesses[i])
-    return population[winner]
-
-
-# ---------------------------------------------------------
-# Two-point crossover
-# ---------------------------------------------------------
-def two_point_crossover(parent1, parent2):
-
-    n = len(parent1)
-    p1, p2 = sorted(random.sample(range(1, n), 2))
-
-    child1 = parent1[:p1] + parent2[p1:p2] + parent1[p2:]
-    child2 = parent2[:p1] + parent1[p1:p2] + parent2[p2:]
-
-    child1 = [list(v) for v in child1]
-    child2 = [list(v) for v in child2]
-
-    return child1, child2
-
-
-# ---------------------------------------------------------
-# Mutation
-# ---------------------------------------------------------
-def mutate(individual):
-
-    for vector in individual:
-        for g in range(len(vector)):
-            if random.random() < MUTATION_RATE:
-                low, high = gene_bounds(g)
-                vector[g] += random.gauss(0, MUTATION_SIGMA)
-                vector[g] = max(low, min(high, vector[g]))
-
-    return individual
-
-
-# ---------------------------------------------------------
-# Height-first fitness
-#
-# Idea: standing up is rewarded first, walking is a bonus
-
-#   height_score : average body height over the whole run
-#   survival     : fraction of the vectors played before the
-#                  body dropped below FALL_Z 
-#   forward      : distance along X
-#   drift        : sideways movement Y
-#
-# Assumes X = forward, Y = sideways, Z = height.
-# ---------------------------------------------------------
-
-
-def evaluate_height_first(individual):
-
-    start = gps.getValues()
-    height_samples = []
-    vectors_done = 0
-    fallen = False
-
-    for vector in individual:
-        j = 0
-        for leg in all_legs:
-            for joint_type in ["hip_joint", "thigh_joint", "knee_joint"]:
-                motors[f"{leg}_{joint_type}"].setPosition(vector[j])
-                j += 1
-
-        for _ in range(STEPS_PER_VECTOR):
-            if robot.step(timestep) == -1:
-                exit()
-            height_samples.append(gps.getValues()[2])
-
-        vectors_done += 1
-
-    end = gps.getValues()
-
-    total_steps = len(individual) * STEPS_PER_VECTOR
-    missing = total_steps - len(height_samples)
-    if missing > 0:
-        height_samples.extend([height_samples[-1]] * missing)
-
-    capped = [min(max(z, 0.0), STAND_HEIGHT) for z in height_samples]
-    height_score = (sum(capped) / len(capped)) / STAND_HEIGHT
-    survival     = vectors_done / len(individual)
-    if fallen:
-        survival = (vectors_done - 1) / len(individual)
-
-    forward = end[0] - start[0]
-    drift   = abs(end[1] - start[1])
-
-    gate = max(0.0, (height_score - HEIGHT_GATE) / (1.0 - HEIGHT_GATE))   # 0 below 0.7, up to 1.0 at full height
-
-    fitness = (W_HEIGHT_SCORE * height_score
-               + W_SURVIVAL   * survival
-               + W_FORWARD    * forward * gate
-               - W_DRIFT      * drift)
+# ========================= FITNESS =========================
+def evaluate(g):
+    gait = decode(g, evaluation_vectors)
+    fitness = evaluate_gait(gait)
     return fitness
 
-def evaluate_with_reset(individual):
+def evaluate_gait(gait):
     reset_to_standing()
-    return evaluate_height_first(individual)
+    start = gps.getValues()
+    z_values = []
+    completed_vectors = 0
+    for vector in gait:
+        apply_vector(vector)
+        for _ in range(vector_steps):
+            step()
+            z_values.append(gps.getValues()[2])
+        completed_vectors = completed_vectors + 1
+        if z_values[-1] < z_drop:
+            break
+    end = gps.getValues()
 
-evaluate = evaluate_with_reset
+    total_steps = len(gait) * vector_steps
+    while len(z_values) < total_steps:
+        z_values.append(z_values[-1])
+    height_total = 0
+    for z in z_values:
+        height_total += min(max(z, 0.0), standing_height)
+    height = height_total / total_steps / standing_height
+    survival = completed_vectors / len(gait)
+    forward = end[0] - start[0]
+    drift = abs(end[1] - start[1])
+    gate = max(0.0, (height - height_gate) / (1.0 - height_gate))
+    return (f_height * height + f_survival * survival
+            + f_forward * forward * gate - f_drift * drift)
+    
+# ========================= GENETIC OPERATORS =========================
+def tournament_select(pop, fits):
+    contestants = random.sample(range(len(pop)), tournament_size)
+    best = contestants[0]
+    for i in contestants[1:]:
+        if fits[i] > fits[best]:
+            best = i
+    return pop[best]
 
-# ---------------------------------------------------------
-# Evolution loop
-# ---------------------------------------------------------
-print("")
-print("==============================================")
-print("STARTING EVOLUTION")
-print("==============================================")
+def leg_uniform_crossover(p1, p2):
+    c1, c2 = list(p1), list(p2)
+    for leg in range(8):
+        if random.random() < 0.5:
+            start = leg * 9
+            for j in range(start, start + 9):
+                c1[j] = p2[j]
+                c2[j] = p1[j]
+    if random.random() < 0.5:
+        c1[cycle_idx] = p2[cycle_idx]
+        c2[cycle_idx] = p1[cycle_idx]
+    return c1, c2
 
-population = [list(map(list, ind)) for ind in ranked_pop]
-fitnesses  = [dist_fitnesses[i] for i in ranking]
+def mutate(g, sigma_frac):
+    g = list(g)
+    for i in range(n_genes):
+        if random.random() < mutation_rate:
+            low, high = gene_bounds(i)
+            sigma = sigma_frac * (high - low)
+            g[i] = g[i] + random.gauss(0, sigma)
+            if i % 3 == 2 and i != cycle_idx:
+                g[i] = g[i] % (2 * math.pi)
+            else:
+                if g[i] < low:
+                    g[i] = low
+                elif g[i] > high:
+                    g[i] = high
+    return g
 
-ga_best_individual = population[0]
-ga_best_fitness    = fitnesses[0]
+# ========================= EVOLUTION LOOP =========================
+print("Evaluating generation 0...")
+population = []
+for _ in range(pop_size):
+    population.append(random_individual())
+fitnesses = []
+for ind in population:
+    fitnesses.append(evaluate(ind))
+best_idx = 0
+for i in range(1, pop_size):
+    if fitnesses[i] > fitnesses[best_idx]:
+        best_idx = i
+best_g = population[best_idx]
+best_f = fitnesses[best_idx]
+history = []
+stale = 0
 
+for gen in range(1, generations + 1):
+    sigma = sigma_start + (sigma_end - sigma_start) * gen / generations
+    order = []
+    
+    for i in range(pop_size):
+        order.append(i)
+        
+    for a in range(1, pop_size):
+        cur = order[a]
+        b = a - 1
+        
+        while b >= 0 and fitnesses[order[b]] < fitnesses[cur]:
+            order[b + 1] = order[b]
+            b -= 1
+        order[b + 1] = cur
+    new_pop = []
+    new_fit = []
+    
+    for k in range(elites):
+        new_pop.append(population[order[k]])
+        new_fit.append(fitnesses[order[k]])
 
-print("Re-scoring generation 0 from the standing pose...")
-fitnesses = [evaluate(ind) for ind in population]
-ga_best_fitness    = max(fitnesses)
-ga_best_individual = population[fitnesses.index(ga_best_fitness)]
-
-for generation in range(1, GENERATIONS + 1):
-
-    order = sorted(range(len(population)),
-                   key=lambda i: fitnesses[i],
-                   reverse=True)
-
-    new_population = [population[i] for i in order[:ELITE_COUNT]]
-    new_fitnesses  = [fitnesses[i]  for i in order[:ELITE_COUNT]]
-
-    children = []
-    while len(new_population) + len(children) < pop_size:
-
-        parent1 = tournament_select(population, fitnesses)
-        parent2 = tournament_select(population, fitnesses)
-
-        if random.random() < CROSSOVER_RATE:
-            child1, child2 = two_point_crossover(parent1, parent2)
+    while len(new_pop) < pop_size:
+        p1 = tournament_select(population, fitnesses)
+        p2 = tournament_select(population, fitnesses)
+        
+        if random.random() < crossover_rate:
+            c1, c2 = leg_uniform_crossover(p1, p2)
         else:
-            child1 = [list(v) for v in parent1]
-            child2 = [list(v) for v in parent2]
+            c1, c2 = list(p1), list(p2)
+        m1 = mutate(c1, sigma)
+        m2 = mutate(c2, sigma)
+        
+        if len(new_pop) < pop_size:
+            new_pop.append(m1)
+            new_fit.append(evaluate(m1))
+            
+        if len(new_pop) < pop_size:
+            new_pop.append(m2)
+            new_fit.append(evaluate(m2))
 
-        children.append(mutate(child1))
-        if len(new_population) + len(children) < pop_size:
-            children.append(mutate(child2))
+    population = new_pop
+    fitnesses = new_fit
+    gb = fitnesses[0]
+    gb_idx = 0
+    worst = fitnesses[0]
+    total = 0
+    
+    for i in range(pop_size):
+        f = fitnesses[i]
+        total = total + f
+        if f > gb:
+            gb = f
+            gb_idx = i
+        if f < worst:
+            worst = f
+    avg = total / pop_size
+    history.append((gen, gb, avg, worst))
+    if gb > best_f:
+        best_f = gb
+        best_g = population[gb_idx]
+        stale = 0
+    else:
+        stale += 1
 
-    for child in children:
-        new_population.append(child)
-        new_fitnesses.append(evaluate(child))
+    print(f"Gen {gen:3d}: best={gb:.3f} avg={avg:.3f} "
+          f"worst={worst:.3f} overall={best_f:.3f}")
 
-    population = new_population
-    fitnesses  = new_fitnesses
+    if stale >= patience:
+        print("Early stop: no improvement.")
+        break
+    if target_fitness is not None and best_f >= target_fitness:
+        print("Target fitness reached.")
+        break
 
-    gen_best_idx = max(range(len(fitnesses)), key=lambda i: fitnesses[i])
-    gen_avg      = sum(fitnesses) / len(fitnesses)
+print(f"Evolution finished. Best fitness = {best_f:.4f}")
 
-    if fitnesses[gen_best_idx] > ga_best_fitness:
-        ga_best_fitness    = fitnesses[gen_best_idx]
-        ga_best_individual = population[gen_best_idx]
+# ========================= OUTPUTS =========================
+best_gait = decode(best_g, n_vectors)
+with open("best_gait.csv", "w", newline="") as f:
+    writer = csv.writer(f)
+    for row in best_gait:
+        writer.writerow(row)
+with open("best_chromosome.json", "w") as f:
+    data = {"genes": best_g, "fitness": best_f, "order": leg_order}
+    json.dump(data, f)
+with open("fitness_history.csv", "w", newline="") as f:
+    writer = csv.writer(f)
+    writer.writerow(["gen", "best", "avg", "worst"])
+    for row in history:
+        writer.writerow(row)
 
-    print(
-        f"Generation {generation:2d}: "
-        f"best = {fitnesses[gen_best_idx]:.4f}  "
-        f"avg = {gen_avg:.4f}  "
-        f"overall best = {ga_best_fitness:.4f}"
-    )
+try:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    generations_list = []
+    best_fitness = []
+    average_fitness = []
+    worst_fitness = []
+    for row in history:
+        generations_list.append(row[0])
+        best_fitness.append(row[1])
+        average_fitness.append(row[2])
+        worst_fitness.append(row[3])
 
-print("")
-print(f"Evolution finished. Best fitness = {ga_best_fitness:.4f}")
+    plt.plot(generations_list, best_fitness, label="best")
+    plt.plot(generations_list, average_fitness, label="average")
+    plt.plot(generations_list, worst_fitness, label="worst")
+    plt.xlabel("Generation")
+    plt.ylabel("Fitness")
+    plt.legend()
+    plt.grid(True)
+    plt.title("GA fitness progression")
+    plt.savefig("fitness_plot.png", dpi=150)
+    print("Saved fitness_plot.png")
+except ImportError:
+    print("matplotlib not available in Webots Python - plot fitness_history.csv separately")
 
-best = ga_best_individual 
+# ========================= PART 2: NEURAL NETWORK =========================
+print("\n===== PART 2: Neural Network =====")
 
-# ---------------------------------------------------------
-# Replay the best gait
-# ---------------------------------------------------------
-print("Replaying best individual...")
-reset_to_standing()
-while True:                
-    for vector in best:
-        j = 0
-        for leg in all_legs:
-            for joint_type in ["hip_joint", "thigh_joint", "knee_joint"]:
-                motors[f"{leg}_{joint_type}"].setPosition(vector[j])
-                j += 1
-        for _ in range(5):
-            if robot.step(timestep) == -1:
-                exit()
+# ---- Data ------------------------------------------------------------------
+def gait_at_phase(g, phi):
+    vector = []
+    for leg_i in range(8):
+        for joint_i in range(3):
+            gene_base = (leg_i * 3 + joint_i) * 3
+            angle = g[gene_base] + g[gene_base + 1] * math.sin(2 * math.pi * phi + g[gene_base + 2])
+            low, high = joint_bounds(leg_i, joint_i)
+
+            if angle < low:
+                angle = low
+            elif angle > high:
+                angle = high
                 
-# =========================================================
-# HOLD POSITION
-# =========================================================
+            vector.append(angle)
+    return vector
+    
+print()
 
-print("")
-print("Robot is holding its position.")
+def phase_features(phi):
+    phi = np.asarray(phi, dtype=float).flatten()
+    n = len(phi)
+    out = np.zeros((n, 4))
+    for i in range(n):
+        p = phi[i] * 2 * np.pi
+        out[i, 0] = np.sin(p)
+        out[i, 1] = np.cos(p)
+        out[i, 2] = np.sin(2 * p)
+        out[i, 3] = np.cos(2 * p)
+    return out
 
-while robot.step(timestep) != -1:
+n_in = 4
+n_out = 24
+phis = np.random.permutation(np.linspace(0, 1, nn_samples, endpoint=False))
+x_all = phase_features(phis)
+y_list = []
+for p in phis:
+    y_list.append(gait_at_phase(best_g, p))
+y_all = np.array(y_list)
+n_val = int(nn_valid_fraction * nn_samples)
+x_val = x_all[:n_val]
+y_val = y_all[:n_val]
+x_tr = x_all[n_val:]
+y_tr = y_all[n_val:]
+y_mean = y_tr.mean(axis=0)
+y_std = y_tr.std(axis=0)
+for j in range(len(y_std)):
+    if y_std[j] < 0.05:
+        y_std[j] = 0.05
+yn_tr = np.zeros_like(y_tr)
+for i in range(len(y_tr)):
+    for j in range(n_out):
+        yn_tr[i, j] = (y_tr[i, j] - y_mean[j]) / y_std[j]
+yn_val = np.zeros_like(y_val)
+for i in range(len(y_val)):
+    for j in range(n_out):
+        yn_val[i, j] = (y_val[i, j] - y_mean[j]) / y_std[j]
+print(f"Data: {len(x_tr)} train / {len(x_val)} validation samples (held-out phases)")
 
-    pass
+# ---- Network  -------------------------------------------------
+class MLP:
+    def __init__(self, sizes, state=0):
+        rng = np.random.RandomState(state)
+
+        self.W = []
+        self.b = []
+        for k in range(len(sizes) - 1):
+            i = sizes[k]
+            o = sizes[k + 1]
+            self.W.append(rng.randn(i, o) * np.sqrt(1.0 / i))
+        for k in range(1, len(sizes)):
+            self.b.append(np.zeros((1, sizes[k])))
+
+        self.m = []
+        self.v = []
+        for p in self.W + self.b:
+            self.m.append(np.zeros_like(p))
+            self.v.append(np.zeros_like(p))
+        self.t = 0
+
+    def forward(self, X):
+        acts = [X]
+        for i in range(len(self.W)):
+            z = acts[-1] @ self.W[i] + self.b[i]
+            if i == len(self.W) - 1:
+                acts.append(z)
+            else:
+                acts.append(np.tanh(z))
+        return acts
+
+    def predict(self, X):
+        return self.forward(X)[-1]
+
+    def loss(self, X, Y):
+        return float(np.mean((self.predict(X) - Y) ** 2))
+
+    def backward(self, acts, Y):
+        n, k = Y.shape
+        delta = 2.0 * (acts[-1] - Y) / (n * k)
+        gW = [None] * len(self.W)
+        gb = [None] * len(self.W)
+        for i in reversed(range(len(self.W))):
+            gW[i] = acts[i].T @ delta
+            gb[i] = delta.sum(axis=0, keepdims=True)
+            if i > 0:
+                delta = (delta @ self.W[i].T) * (1.0 - acts[i] ** 2)
+        return gW + gb
+
+    def adam_step(self, grads, lr, b1=0.9, b2=0.999, eps=1e-8):
+        self.t += 1
+        params = self.W + self.b
+        for k in range(len(params)):
+            p = params[k]
+            g = grads[k]
+            self.m[k] = b1 * self.m[k] + (1 - b1) * g
+            self.v[k] = b2 * self.v[k] + (1 - b2) * g * g
+            mh = self.m[k] / (1 - b1 ** self.t)
+            vh = self.v[k] / (1 - b2 ** self.t)
+            p -= lr * mh / (np.sqrt(vh) + eps)
+
+def gradient_check(net, X, Y, n_checks=8, h=1e-5):
+    acts = net.forward(X)
+    grads = net.backward(acts, Y)
+    params = net.W + net.b
+    worst = 0.0
+    rng = np.random.RandomState(1)
+
+    for _ in range(n_checks):
+        k = rng.randint(len(params))
+        idx_list = []
+        for s in params[k].shape:
+            idx_list.append(rng.randint(s))
+        idx = tuple(idx_list)
+        old = params[k][idx]
+        params[k][idx] = old + h
+        lp = net.loss(X, Y)
+        params[k][idx] = old - h
+        lm = net.loss(X, Y)
+        params[k][idx] = old
+        num = (lp - lm) / (2 * h)
+        ana = grads[k][idx]
+        bottom = abs(num) + abs(ana)
+        if bottom < 1e-8:
+            bottom = 1e-8
+        err = abs(num - ana) / bottom
+        if err > worst:
+            worst = err
+
+    return worst
+
+net = MLP([n_in] + nn_hidden + [n_out], state=state)
+
+if nn_gradient:
+    err = gradient_check(net, x_tr[:16], yn_tr[:16])
+    if err < 1e-4:
+        label = "OK"
+    else:
+        label = "CHECK BACKPROP"
+    print(f"Gradient check: max relative error = {err:.2e} "
+          f"({label})")
+
+# ---- Training ---------------------------------------------------------------
+train_hist = []
+val_hist = []
+t0 = time.time()
+
+for epoch in range(1, nn_epochs + 1):
+    order = np.random.permutation(len(x_tr))
+    for s in range(0, len(order), nn_batch):
+        bi = order[s:s + nn_batch]
+        acts = net.forward(x_tr[bi])
+        grads = net.backward(acts, yn_tr[bi])
+        net.adam_step(grads, nn_learning)
+    train_hist.append(net.loss(x_tr, yn_tr))
+    val_hist.append(net.loss(x_val, yn_val))
+    print_every = max(1, nn_epochs // 10)
+    if epoch % print_every == 0 or epoch == 1:
+        print(
+            f"Epoch {epoch:4d}: "
+            f"train MSE={train_hist[-1]:.5f}  "
+            f"val MSE={val_hist[-1]:.5f}"
+            )
+scratch_time = time.time() - t0
+
+def denorm(yn):
+    return yn * y_std + y_mean
+
+pred_norm = net.predict(x_val)
+pred = denorm(pred_norm)
+total_err = 0.0
+count = 0
+for i in range(len(y_val)):
+    for j in range(n_out):
+        total_err = total_err + abs(pred[i, j] - y_val[i, j])
+        count = count + 1
+mean_abs_error = total_err / count
+print(f"From-scratch NN: val MAE = {mean_abs_error:.4f} rad ({math.degrees(mean_abs_error):.2f} deg), "
+      f"train time {scratch_time:.1f}s")
+
+# ---- Save model + generate NN gait -----------------------------------------
+save_dict = {}
+count = 0
+for w in net.W:
+    save_dict["arr_" + str(count)] = w
+    count = count + 1
+for b in net.b:
+    save_dict["arr_" + str(count)] = b
+    count = count + 1
+save_dict["y_mean"] = y_mean
+save_dict["y_std"] = y_std
+save_dict["hidden"] = np.array(nn_hidden)
+save_dict["n_layers"] = len(net.W)
+np.savez("spider_nn_model.npz", **save_dict)
+cycles_best = round(best_g[cycle_idx])
+gait_phi = np.zeros(n_vectors)
+for k in range(n_vectors):
+    gait_phi[k] = (cycles_best * k / n_vectors) % 1.0
+pred_norm = net.predict(phase_features(gait_phi))
+nn_gait = denorm(pred_norm)
+for k in range(n_vectors):
+    for j in range(24):
+        lo, hi = joint_bounds(j // 3, j % 3)
+        if nn_gait[k, j] < lo:
+            nn_gait[k, j] = lo
+        elif nn_gait[k, j] > hi:
+            nn_gait[k, j] = hi
+with open("nn_gait.csv", "w", newline="") as f:
+    writer = csv.writer(f)
+    for row in nn_gait.tolist():
+        writer.writerow(row)
+total_err = 0.0
+count = 0
+for k in range(n_vectors):
+    for j in range(24):
+        total_err = total_err + abs(nn_gait[k, j] - best_gait[k][j])
+        count = count + 1
+gait_mae = total_err / count
+print(f"NN gait vs GA gait over {n_vectors} vectors: MAE = {gait_mae:.4f} rad. Saved nn_gait.csv")
+
+# ---- Comparison with PyTorch -------------------------------------------------
+torch_val_mae = None
+torch_hist = None
+
+if nn_compare_pytorch:
+    try:
+        import torch
+        torch.manual_seed(state)
+        layers = []
+        prev = n_in
+        for h in nn_hidden:
+            layers.append(torch.nn.Linear(prev, h))
+            layers.append(torch.nn.Tanh())
+            prev = h
+        layers.append(torch.nn.Linear(prev, n_out))
+        tnet = torch.nn.Sequential(*layers)
+        opt = torch.optim.Adam(tnet.parameters(), lr=nn_learning)
+        xt = torch.tensor(x_tr, dtype=torch.float32)
+        yt = torch.tensor(yn_tr, dtype=torch.float32)
+        xv = torch.tensor(x_val, dtype=torch.float32)
+        yv = torch.tensor(yn_val, dtype=torch.float32)
+        torch_hist = []
+        t0 = time.time()
+        for epoch in range(nn_epochs):
+            perm = torch.randperm(len(xt))
+            for s in range(0, len(perm), nn_batch):
+                bi = perm[s:s + nn_batch]
+                opt.zero_grad()
+                loss = torch.nn.functional.mse_loss(tnet(xt[bi]), yt[bi])
+                loss.backward()
+                opt.step()
+            with torch.no_grad():
+                val_loss = torch.nn.functional.mse_loss(tnet(xv), yv)
+                torch_hist.append(float(val_loss))
+        torch_time = time.time() - t0
+        with torch.no_grad():
+            torch_pred = denorm(tnet(xv).numpy())
+        torch_val_mae = float(np.mean(np.abs(torch_pred - y_val)))
+    except ImportError:
+        print("PyTorch not installed in Webots' Python - skipping library comparison")
+
+# ---- Plots ---------------------------------------------------------------------
+try:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    plt.figure()
+    plt.semilogy(train_hist, label="train (scratch)")
+    plt.semilogy(val_hist, label="validation (scratch)")
+    if torch_hist:
+        plt.semilogy(torch_hist, "--", label="validation (PyTorch)")
+    plt.xlabel("Epoch")
+    plt.ylabel("MSE (standardised)")
+    plt.grid(True, which="both")
+    plt.legend()
+    plt.title("NN training progress")
+    plt.savefig("nn_loss.png", dpi=150)
+    plt.close()
+
+    sort_idx = np.argsort(phis[:n_val])
+    val_phis_sorted = phis[:n_val][sort_idx]
+    pred_val = denorm(net.predict(x_val))
+
+    fig, axs = plt.subplots(2, 2, figsize=(9, 6))
+    axes = axs.flatten()
+    joints_to_plot = [1, 7, 13, 22]    
+
+    for k in range(4):
+        ax = axes[k]
+        j = joints_to_plot[k]
+        ax.plot(val_phis_sorted, y_val[sort_idx, j], "o", ms=3, label="target (GA)")
+        ax.plot(val_phis_sorted, pred_val[sort_idx, j], "-", label="NN")
+        ax.set_title(f"{leg_order[j // 3]} {joints[j % 3]}")
+        ax.set_xlabel("stride phase")
+        ax.set_ylabel("angle (rad)")
+
+    axs[0, 0].legend()
+    fig.tight_layout()
+    fig.savefig("nn_predictions.png", dpi=150)
+    plt.close(fig)
+    print("Saved nn_loss.png and nn_predictions.png")
+except ImportError:
+    print("matplotlib not available - plot the lists train_hist / val_hist separately")
+
+print()
+
+# ---- Compare in simulation ---------------------------------------------------
+if nn_test:
+    print("\nSimulation test (same fitness function):")
+    print(f"  GA gait : fitness = {evaluate_gait(best_gait):.3f}")
+    print(f"  NN gait : fitness = {evaluate_gait(nn_gait.tolist()):.3f}")
