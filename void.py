@@ -7,42 +7,45 @@ import numpy as np
 from controller import Supervisor
 
 # ========================= GA SETTINGS (all tunable) =========================
-state = 42
-pop_size = 30
-generations = 200
-tournament_size = 3
-crossover_rate = 0.9
-mutation_rate = 0.08       # per-gene probability
-sigma_start = 0.15       # fraction of gene range
-sigma_end = 0.03
-elites = 2
-patience = 30         # stop if no improvement for this many generations
-target_fitness = None
-n_vectors = 300        # length of the exported gait
-evaluation_vectors = 300        # reduce (e.g. 150) to speed up evolution
+state = random(randint(1,1000) # creates a random number for the simulation seed
+pop_size = 30 # population size
+generations = 10 # number of generations
+tournament_size = 3 # number of participants in a tournament
+crossover_rate = 0.9 # the rate at which a gene is crossed over during breeding
+mutation_rate = 0.08 # the probability a gene is mutated
+sigma_start = 0.15 # the percentage it's mutated by the start
+sigma_end = 0.03 # the percentage it's mutated by the end
+elites = 2 # the number of elite individual carried over to the next generation
+patience = 30 # the number of generation without improvement
+target_fitness = None # the target fitness value
+n_vectors = 300 # length of the individual
+evaluation_vectors = 300 
 vector_steps = 5
 
 # fitness weights
-f_height = 10
-f_survival = 5
-f_forward = 1
-f_drift = 0.5
-z_drop = 0.15
-height_gate = 0.7
+f_height = 10 # the multiplier attached to the height according to the fitness function
+f_survival = 5 # the multiplier attached to the survival according to the fitness function (the survival is how long the individual stays within the parameters)
+f_forward = 1 # the multiplier attached to the forward movement according to the fitness function
+f_drift = 0.5 # the multiplier attached to the sideway movement according to the fitness function, this is negatively applied
+z_drop = 0.15 # the multiplier attached to the height decrease according to the fitness function, this is negatively applied
+height_gate = 0.7 # the percentage below ideal height which is acceptable
 
-random.seed(state)
-np.random.seed(state)
+random.seed(state) # the random seed the GA simuulation is run at
+np.random.seed(state) # the random seed the NN simulation is run at
 
 # ========================= NN SETTINGS (Part 2, all tunable) =========================
-nn_hidden = [64, 64]   # hidden layer sizes
-nn_learning = 0.005      # Adam learning rate
+# (LEARNING STYLE, ADAM + XAVIER ETC)
+# (WHY THAT NUMBER OF HIDDEN LAYERS)
+# (NEED THE COMMENTS ALTERING)
+nn_hidden = [64, 64] # hidden layer sizes
+nn_learning = 0.005 # Adam learning rate
 nn_epochs = 1000 # how many times it goes through the stack
 nn_batch = 32
 nn_samples = 240        # phases sampled over one stride
-nn_valid_fraction = 0.2        # held-out fraction (interpolation test)
-nn_gradient = True       # numerical gradient check of our backprop
-nn_compare_pytorch = True       # compare against PyTorch if installed
-nn_test = True      # run GA gait and NN gait in simulation and compare fitness
+nn_valid_fraction = 0.2 # held-out fraction (interpolation test)
+nn_gradient = True # numerical gradient check of our backprop
+nn_compare_pytorch = True # compare against PyTorch
+nn_test = True # run GA gait and NN gait in simulation and compare fitness
 
 # ========================= ROBOT / LEGS =========================
 robot = Supervisor()
