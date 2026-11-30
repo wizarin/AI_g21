@@ -19,8 +19,8 @@ elites = 2 # the number of elite individual carried over to the next generation
 patience = 30 # the number of generation without improvement
 target_fitness = None # the target fitness value
 n_vectors = 300 # length of the individual
-evaluation_vectors = 300 
-vector_steps = 5
+evaluation_vectors = 300 # the number of vectors used when evaluating an individual's fitness
+vector_steps = 5 # the interval between vectors
 
 # fitness weights
 f_height = 10 # the multiplier attached to the height according to the fitness function
@@ -36,16 +36,15 @@ np.random.seed(state) # the random seed the NN simulation is run at
 # ========================= NN SETTINGS (Part 2, all tunable) =========================
 # (LEARNING STYLE, ADAM + XAVIER ETC)
 # (WHY THAT NUMBER OF HIDDEN LAYERS)
-# (NEED THE COMMENTS ALTERING)
-nn_hidden = [64, 64] # hidden layer sizes
-nn_learning = 0.005 # Adam learning rate
-nn_epochs = 1000 # how many times it goes through the stack
-nn_batch = 32
-nn_samples = 240        # phases sampled over one stride
-nn_valid_fraction = 0.2 # held-out fraction (interpolation test)
-nn_gradient = True # numerical gradient check of our backprop
+nn_hidden = [64, 64] # the hidden layer sizes
+nn_learning = 0.005 # Adam optimised learning rate
+nn_epochs = 1000 # the number of epochs
+nn_batch = 32 # the number of sample per training batch
+nn_samples = 240 # phases sampled over one stride
+nn_valid_fraction = 0.2 # the percentage of data saved for validation
+nn_gradient = True # a check of numerical gradient according to the backpropagation
 nn_compare_pytorch = True # compare against PyTorch
-nn_test = True # run GA gait and NN gait in simulation and compare fitness
+nn_test = True # comapre GA and NN fitnesses in simulation
 
 # ========================= ROBOT / LEGS =========================
 # for variables
@@ -234,12 +233,16 @@ def decode(g, n=n_vectors):
         gait.append(current_vector)
     return gait
 
-# ========================= FITNESS =========================
+# ========================= FITNESS ========================= # 
+# the fitness function evaluates how effective an individual is. individuals are rewards for staying stable, surviving longer, moving forwards and minimising sideways drift            #
+
+# this function decodes a chromosome into a sequence and passes it to the fitness evaluation, the score is returned to the GA for selection and breeding                        #
 def evaluate(g):
     gait = decode(g, evaluation_vectors)
     fitness = evaluate_gait(gait)
     return fitness
 
+# this function simulates the individual and record's the performance. the parameters encourage efficient and balanced walking behaviour
 def evaluate_gait(gait):
     reset_to_standing()
     start = gps.getValues()
@@ -270,6 +273,11 @@ def evaluate_gait(gait):
             + f_forward * forward * gate - f_drift * drift)
     
 # ========================= GENETIC OPERATORS =========================
+# the genetic operators are in charge of creating the next generation
+# tournament selection chooses the fittest parents, crossover combines traits. mutations make sure the generation keeps improving
+
+# this function selects a parent by randomly selecting a small group of individuals, it return the individual with the highest fitness
+# this maintain diversity in the generation whilst making sure the strongest individual's genes proceed
 def tournament_select(pop, fits):
     contestants = random.sample(range(len(pop)), tournament_size)
     best = contestants[0]
@@ -278,6 +286,8 @@ def tournament_select(pop, fits):
             best = i
     return pop[best]
 
+# this function swaps the leg movements between parents creating 2 new offsprings
+# this preserves strong movements and combines them with other strong movements, creating 2 new offsprings
 def leg_uniform_crossover(p1, p2):
     c1, c2 = list(p1), list(p2)
     for leg in range(8):
@@ -291,6 +301,8 @@ def leg_uniform_crossover(p1, p2):
         c2[cycle_idx] = p1[cycle_idx]
     return c1, c2
 
+# this function applies mutations to random genes to introduce variation
+# the mutation strength is contrlled by sigma_frac and all values are restricted to remain within valid joint limits
 def mutate(g, sigma_frac):
     g = list(g)
     for i in range(n_genes):
