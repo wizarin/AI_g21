@@ -161,13 +161,18 @@ def reset_to_standing():
     step(int(1500 / timestep)) 
 
 # ========================= ENCODING =========================
+# This section defines how the genetic algorithm represents each gait, generates candidate chromosomes within joint limits, and converts them into poses for the robot.
+
+# Each joint has a center angle, a swing size, and a timing in the cycle. The final gene says how many times the gait repeats.
 n_genes = 8 * 3 * 3 + 1
 cycle_idx = n_genes - 1
 amp_max = 0.8
 
+# Keep the joint limits in one place so they're used consistently.
 def joint_bounds(leg_i, joint_i):
     return limits[(leg_i, joint_i)]
 
+# Return the allowed range for a gene based on what it represents.
 def gene_bounds(i):
     if i == cycle_idx:
         return 1.0, 8.0
@@ -186,6 +191,8 @@ def gene_bounds(i):
         maximum_value = 2 * math.pi
         return minimum_value, maximum_value
 
+# Start near the standing pose, with a little randomness so candidates differ.
+# Keep each angle within its limits, and vary the swing, timing, and cycle count.
 def random_individual():
     genes = []
     for leg_index in range(len(leg_order)):
@@ -208,6 +215,7 @@ def random_individual():
     genes.append(float(cycle_length))
     return genes
 
+# Convert the chromosome into n poses, keeping joint angles within their limits.
 def decode(g, n=n_vectors):
     """Chromosome -> n x 24 gait (radians, brief order)."""
     cycles = round(g[cycle_idx])
@@ -317,6 +325,9 @@ def mutate(g, sigma_frac):
     return g
 
 # ========================= EVOLUTION LOOP =========================
+# This section evaluates each population, carries the strongest individuals forward, and creates new generations through selection, crossover, and mutation until a stopping condition is met.
+
+# Create and score the first batch of random candidates.
 print("Evaluating generation 0...")
 population = []
 for _ in range(pop_size):
@@ -324,6 +335,8 @@ for _ in range(pop_size):
 fitnesses = []
 for ind in population:
     fitnesses.append(evaluate(ind))
+
+# Keep track of the strongest candidate so far and prepare the progress history.
 best_idx = 0
 for i in range(1, pop_size):
     if fitnesses[i] > fitnesses[best_idx]:
@@ -334,7 +347,10 @@ history = []
 stale = 0
 
 for gen in range(1, generations + 1):
+    # Gradually reduce mutation size so later generations make smaller changes.
     sigma = sigma_start + (sigma_end - sigma_start) * gen / generations
+
+    # Rank candidates from best to worst so the 2 elites can be carried forward.
     order = []
     
     for i in range(pop_size):
@@ -348,13 +364,17 @@ for gen in range(1, generations + 1):
             order[b + 1] = order[b]
             b -= 1
         order[b + 1] = cur
+
+    # Copy the top candidates unchanged into the next generation.
     new_pop = []
     new_fit = []
-    
+
+    # Carry over the elites unchanged into the next generation.
     for k in range(elites):
         new_pop.append(population[order[k]])
         new_fit.append(fitnesses[order[k]])
 
+    # Fill the remaining tournament slots with selected, crossed-over, and mutated offspring.
     while len(new_pop) < pop_size:
         p1 = tournament_select(population, fitnesses)
         p2 = tournament_select(population, fitnesses)
@@ -374,13 +394,15 @@ for gen in range(1, generations + 1):
             new_pop.append(m2)
             new_fit.append(evaluate(m2))
 
+    # Replace the old population and measure how this generation performed.
     population = new_pop
     fitnesses = new_fit
     gb = fitnesses[0]
     gb_idx = 0
     worst = fitnesses[0]
     total = 0
-    
+
+    # Record the best, average, and worst fitness for this generation.
     for i in range(pop_size):
         f = fitnesses[i]
         total = total + f
@@ -391,6 +413,8 @@ for gen in range(1, generations + 1):
             worst = f
     avg = total / pop_size
     history.append((gen, gb, avg, worst))
+
+    # Save any new overall best and track how long progress has stalled.
     if gb > best_f:
         best_f = gb
         best_g = population[gb_idx]
@@ -398,6 +422,7 @@ for gen in range(1, generations + 1):
     else:
         stale += 1
 
+    # Show the generation's results and stop if either stopping condition of fitness or non-improvements over time is met.
     print(f"Gen {gen:3d}: best={gb:.3f} avg={avg:.3f} "
           f"worst={worst:.3f} overall={best_f:.3f}")
 
