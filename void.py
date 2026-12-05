@@ -41,6 +41,7 @@ nn_learning = 0.005 # Adam optimised learning rate
 nn_epochs = 1000 # the number of epochs
 nn_batch = 32 # the number of sample per training batch
 nn_samples = 240 # phases sampled over one stride
+nn_top_k = 5 # number of top distinct GA individuals to train on
 nn_valid_fraction = 0.2 # the percentage of data saved for validation
 nn_gradient = True # a check of numerical gradient according to the backpropagation
 nn_compare_pytorch = True # compare against PyTorch
@@ -144,7 +145,7 @@ standing_height = gps.getValues()[2] # Fetches z coordinate and prints below
 print(f"Standing height Z = {standing_height:.4f} m")
 
 # Retrieves the top level node of the spider robot and assigns its translation and rotation to start_t and start_r
-body = robot.getFromDef("SPIDER_ROOT")
+body = robot.getSelf() #FromDef("SPIDER_ROOT")
 trans_f = body.getField("translation")
 rot_f = body.getField("rotation")
 start_t = list(trans_f.getSFVec3f())
@@ -346,6 +347,21 @@ best_f = fitnesses[best_idx]
 history = []
 stale = 0
 
+# Archive of top-K distinct (fitness, chromosome) pairs across evolution
+top_archive = []
+
+def update_archive(archive, pop, fits, k):
+    for g, f in zip(pop, fits):
+        # Avoid near-duplicate chromosomes in the archive
+        is_dup = any(np.max(np.abs(np.array(g) - np.array(existing_g))) < 1e-3
+                     for _, existing_g in archive)
+        if not is_dup:
+            archive.append((f, list(g)))
+    archive.sort(key=lambda item: item[0], reverse=True)
+    del archive[k:]
+
+update_archive(top_archive, population, fitnesses, nn_top_k)
+
 for gen in range(1, generations + 1):
     # Gradually reduce mutation size so later generations make smaller changes.
     sigma = sigma_start + (sigma_end - sigma_start) * gen / generations
@@ -418,6 +434,7 @@ for gen in range(1, generations + 1):
     if gb > best_f:
         best_f = gb
         best_g = population[gb_idx]
+        update_archive(top_archive, population, fitnesses, nn_top_k)
         stale = 0
     else:
         stale += 1
@@ -480,7 +497,7 @@ except ImportError:
 # ========================= PART 2: NEURAL NETWORK =========================
 print("\n===== PART 2: Neural Network =====")
 
-# ---- Data ------------------------------------------------------------------
+# ---- Data (Multi-Gait Fitness-Conditioned) ---------------------------------
 def gait_at_phase(g, phi):
     vector = []
     for leg_i in range(8):
@@ -488,56 +505,61 @@ def gait_at_phase(g, phi):
             gene_base = (leg_i * 3 + joint_i) * 3
             angle = g[gene_base] + g[gene_base + 1] * math.sin(2 * math.pi * phi + g[gene_base + 2])
             low, high = joint_bounds(leg_i, joint_i)
-
-            if angle < low:
-                angle = low
-            elif angle > high:
-                angle = high
-                
+            angle = min(max(angle, low), high)
             vector.append(angle)
     return vector
-    
-print()
 
-def phase_features(phi):
+def phase_features(phi, target_cond):
     phi = np.asarray(phi, dtype=float).flatten()
+    cond = np.full_like(phi, float(target_cond)) if np.ndim(target_cond) == 0 else np.asarray(target_cond, dtype=float).flatten()
     n = len(phi)
-    out = np.zeros((n, 4))
+    out = np.zeros((n, 5))
     for i in range(n):
         p = phi[i] * 2 * np.pi
         out[i, 0] = np.sin(p)
         out[i, 1] = np.cos(p)
         out[i, 2] = np.sin(2 * p)
         out[i, 3] = np.cos(2 * p)
+        out[i, 4] = cond[i]  # Normalized target fitness in [0, 1]
     return out
 
-n_in = 4
+n_in = 5
 n_out = 24
-phis = np.random.permutation(np.linspace(0, 1, nn_samples, endpoint=False))
-x_all = phase_features(phis)
-y_list = []
-for p in phis:
-    y_list.append(gait_at_phase(best_g, p))
+
+# Normalize archive fitness scores to [0, 1]
+f_scores = [item[0] for item in top_archive]
+f_min, f_max = min(f_scores), max(f_scores)
+f_span = (f_max - f_min) if (f_max - f_min) > 1e-8 else 1.0
+
+x_list, y_list, phi_list = [], [], []
+for f_val, g_cand in top_archive:
+    cond_val = (f_val - f_min) / f_span
+    g_phis = np.linspace(0, 1, nn_samples, endpoint=False)
+    x_list.append(phase_features(g_phis, cond_val))
+    for p in g_phis:
+        y_list.append(gait_at_phase(g_cand, p))
+        phi_list.append(p)
+
+x_all = np.vstack(x_list)
 y_all = np.array(y_list)
-n_val = int(nn_valid_fraction * nn_samples)
-x_val = x_all[:n_val]
-y_val = y_all[:n_val]
-x_tr = x_all[n_val:]
-y_tr = y_all[n_val:]
+phis = np.array(phi_list)
+
+# Shuffle all (gait, phase) pairs before splitting into train / validation
+perm = np.random.permutation(len(x_all))
+x_all = x_all[perm]
+y_all = y_all[perm]
+phis = phis[perm]
+
+n_val = int(nn_valid_fraction * len(x_all))
+x_val, y_val = x_all[:n_val], y_all[:n_val]
+x_tr, y_tr = x_all[n_val:], y_all[n_val:]
+
 y_mean = y_tr.mean(axis=0)
-y_std = y_tr.std(axis=0)
-for j in range(len(y_std)):
-    if y_std[j] < 0.05:
-        y_std[j] = 0.05
-yn_tr = np.zeros_like(y_tr)
-for i in range(len(y_tr)):
-    for j in range(n_out):
-        yn_tr[i, j] = (y_tr[i, j] - y_mean[j]) / y_std[j]
-yn_val = np.zeros_like(y_val)
-for i in range(len(y_val)):
-    for j in range(n_out):
-        yn_val[i, j] = (y_val[i, j] - y_mean[j]) / y_std[j]
-print(f"Data: {len(x_tr)} train / {len(x_val)} validation samples (held-out phases)")
+y_std = np.maximum(y_tr.std(axis=0), 0.05)
+yn_tr = (y_tr - y_mean) / y_std
+yn_val = (y_val - y_mean) / y_std
+
+print(f"Data: {len(x_tr)} train / {len(x_val)} val samples across {len(top_archive)} top GA gaits")
 
 # ---- Network  -------------------------------------------------
 class MLP:
@@ -694,18 +716,15 @@ save_dict["hidden"] = np.array(nn_hidden)
 save_dict["n_layers"] = len(net.W)
 np.savez("spider_nn_model.npz", **save_dict)
 cycles_best = round(best_g[cycle_idx])
-gait_phi = np.zeros(n_vectors)
-for k in range(n_vectors):
-    gait_phi[k] = (cycles_best * k / n_vectors) % 1.0
-pred_norm = net.predict(phase_features(gait_phi))
+gait_phi = np.array([(cycles_best * k / n_vectors) % 1.0 for k in range(n_vectors)])
+# Query the NN at maximum target fitness (target_cond = 1.0)
+pred_norm = net.predict(phase_features(gait_phi, target_cond=1.0))
 nn_gait = denorm(pred_norm)
+
 for k in range(n_vectors):
     for j in range(24):
         lo, hi = joint_bounds(j // 3, j % 3)
-        if nn_gait[k, j] < lo:
-            nn_gait[k, j] = lo
-        elif nn_gait[k, j] > hi:
-            nn_gait[k, j] = hi
+        nn_gait[k, j] = min(max(nn_gait[k, j], lo), hi)
 with open("nn_gait.csv", "w", newline="") as f:
     writer = csv.writer(f)
     for row in nn_gait.tolist():
@@ -761,10 +780,13 @@ if nn_compare_pytorch:
         print("PyTorch not installed in Webots' Python - skipping library comparison")
 
 # ---- Plots ---------------------------------------------------------------------
+# ---- Plots ---------------------------------------------------------------------
 try:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+
+    print("Generating NN plots...")
 
     plt.figure()
     plt.semilogy(train_hist, label="train (scratch)")
@@ -779,19 +801,24 @@ try:
     plt.savefig("nn_loss.png", dpi=150)
     plt.close()
 
-    sort_idx = np.argsort(phis[:n_val])
-    val_phis_sorted = phis[:n_val][sort_idx]
-    pred_val = denorm(net.predict(x_val))
+    max_cond = x_val[:, 4].max()
+    top_mask = np.isclose(x_val[:, 4], max_cond, atol=1e-6)
+    val_phis_sub = phis[:n_val][top_mask]
+    y_val_sub = y_val[top_mask]
+    pred_val_sub = denorm(net.predict(x_val[top_mask]))
+
+    sort_idx = np.argsort(val_phis_sub)
+    val_phis_sorted = val_phis_sub[sort_idx]
 
     fig, axs = plt.subplots(2, 2, figsize=(9, 6))
     axes = axs.flatten()
-    joints_to_plot = [1, 7, 13, 22]    
+    joints_to_plot = [1, 7, 13, 22]
 
     for k in range(4):
         ax = axes[k]
         j = joints_to_plot[k]
-        ax.plot(val_phis_sorted, y_val[sort_idx, j], "o", ms=3, label="target (GA)")
-        ax.plot(val_phis_sorted, pred_val[sort_idx, j], "-", label="NN")
+        ax.plot(val_phis_sorted, y_val_sub[sort_idx, j], "o", ms=3, label="target (top GA)")
+        ax.plot(val_phis_sorted, pred_val_sub[sort_idx, j], "-", label=f"NN (cond={max_cond:.2f})")
         ax.set_title(f"{leg_order[j // 3]} {joints[j % 3]}")
         ax.set_xlabel("stride phase")
         ax.set_ylabel("angle (rad)")
@@ -803,11 +830,20 @@ try:
     print("Saved nn_loss.png and nn_predictions.png")
 except ImportError:
     print("matplotlib not available - plot the lists train_hist / val_hist separately")
-
+except Exception as e:
+    print("ERROR while plotting NN results:", repr(e))
+    
 print()
 
 # ---- Compare in simulation ---------------------------------------------------
 if nn_test:
+    nn_gait_low = denorm(net.predict(phase_features(gait_phi, target_cond=0.0)))
+    for k in range(n_vectors):
+        for j in range(24):
+            lo, hi = joint_bounds(j // 3, j % 3)
+            nn_gait_low[k, j] = min(max(nn_gait_low[k, j], lo), hi)
+
     print("\nSimulation test (same fitness function):")
-    print(f"  GA gait : fitness = {evaluate_gait(best_gait):.3f}")
-    print(f"  NN gait : fitness = {evaluate_gait(nn_gait.tolist()):.3f}")
+    print(f"  GA best gait       : fitness = {evaluate_gait(best_gait):.3f}")
+    print(f"  NN gait (cond=1.0) : fitness = {evaluate_gait(nn_gait.tolist()):.3f}")
+    print(f"  NN gait (cond=0.0) : fitness = {evaluate_gait(nn_gait_low.tolist()):.3f}")
