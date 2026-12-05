@@ -31,83 +31,51 @@ z_drop = 0.15 # the multiplier attached to the height decrease according to the 
 height_gate = 0.7 # the percentage below ideal height which is acceptable
 
 random.seed(state) # the random seed the GA simuulation is run at
-np.random.seed(state) # the random seed the NN simulation is run at
-
-# ========================= NN SETTINGS (Part 2, all tunable) =========================
-# (LEARNING STYLE, ADAM + XAVIER ETC)
-# (WHY THAT NUMBER OF HIDDEN LAYERS)
-nn_hidden = [64, 64] # the hidden layer sizes
-nn_learning = 0.005 # Adam optimised learning rate
-nn_epochs = 1000 # the number of epochs
-nn_batch = 32 # the number of sample per training batch
-nn_samples = 240 # phases sampled over one stride
-nn_valid_fraction = 0.2 # the percentage of data saved for validation
-nn_gradient = True # a check of numerical gradient according to the backpropagation
-nn_compare_pytorch = True # compare against PyTorch
-nn_test = True # comapre GA and NN fitnesses in simulation
 
 # ========================= ROBOT / LEGS =========================
 # This section defines the legs and joints of the spider, and sets up a Webots python controller, which enables it to be control the spider's movement and read values such as height and joint limits
 
-
-robot = Supervisor() # creates a controller which can control the physics 
-timestep = int(robot.getBasicTimeStep()) # gets the simularion step duration
+robot = Supervisor() # controller for physics objects 
+timestep = int(robot.getBasicTimeStep()) # duration of each simulation step in ms
 robot.simulationSetMode(Supervisor.SIMULATION_MODE_FAST)  # sets the simulation to a faster running speed
 
-leg_order = ["L1", "L2", "L3", "L4", "R4", "R3", "R2", "R1"] # defines the order of the legss
-joints = ["hip_joint", "thigh_joint", "knee_joint"] # defines the joints which pair with each leg e.g. L1 hip, L2 thigh, L3 knee, L2 hip, etc 
+leg_order = ["L1", "L2", "L3", "L4", "R4", "R3", "R2", "R1"] # names and order of the legs
+joints = ["hip_joint", "thigh_joint", "knee_joint"] # joint names, same for all legs
 
-standing_pos = {"R": [0.0, 1.0, -0.5], "L": [0.0, -1.0, 0.5]} # sets the default standing position (in radians) for all legs
+# Default standing position vector in radians
+standing_pos = [0.0, -1.0, 0.5, 0.0, -1.0, 0.5, 0.0, -1.0, 0.5, 0.0, -1.0, 0.5,
+                0.0, 1.0, -0.5, 0.0, 1.0, -0.5, 0.0, 1.0, -0.5, 0.0, 1.0, -0.5] 
 
 # Retreives gps from robot to use in simulation and enables it with the timestep so that it updates with each step
 gps = robot.getDevice("gps")  
 gps.enable(timestep)
 
 
-# Cycles through each leg and pairs it with a joint. It then gets stored in motors with a max velocity of 1.5.
-# It raises an error if leg and joint pair cannot be found 
+# Pairs each leg_joint pair with the motor object it refers to
 motors = {}
 for leg in leg_order:
     for jt in joints:
         motor = robot.getDevice(f"{leg}_{jt}")
+        # Raises an error if leg_joint pair cannot be found
         if motor is None:
             print(f"WARNING: motor {leg}_{jt} not found")
             continue
-        motor.setVelocity(1.5)
+        motor.setVelocity(1.5) # set max velocity for the motor to 1.5
         motors[f"{leg}_{jt}"] = motor
 
 # Real joint limits come from the Webots motors, so the GA never requests an angle the motor would reject ("too big requested position" warnings).
 
 # Finds the min and max limits for each Webots motor and reduces it by 0.02 to avoid going out of range before adding it to limits
-# If no limits can be found it is set to -1.57 and 1.57
 limit_margin = 0.02
 limits = {}
-for leg_index in range(len(leg_order)):
-    leg_name = leg_order[leg_index]
-    
-    for joint_index in range(len(joints)):
-        joint_name = joints[joint_index]        
-        motor_name = leg_name + "_" + joint_name
-        motor = motors[motor_name]        
-        min_pos = motor.getMinPosition()
-        max_pos = motor.getMaxPosition()
-        
-        if min_pos == 0 and max_pos == 0:
-            min_pos = -1.57
-            max_pos = 1.57
-            
-        limits[(leg_index, joint_index)] = (min_pos + limit_margin, max_pos - limit_margin)
-
-# Converts the limits into a human-readable format and outputs them. Values rounded to 2dp
-output_limits = {}
-for key, value in limits.items():
-    leg_name = leg_order[key[0]]
-    joint_name = joints[key[1]]    
-    joint_label = leg_name + "_" + joint_name    
-    rounded_values = (round(value[0], 2), round(value[1], 2))
-    output_limits[joint_label] = rounded_values
-print("Joint limits:", output_limits)
-
+for name, motor in motors.items():
+    min_pos = motor.getMinPosition()
+    max_pos = motor.getMaxPosition()
+    # If no limits can be found it is set to -1.57 and 1.57
+    if min_pos == 0 and max_pos == 0:
+        min_pos = -1.57
+        max_pos = 1.57
+    limits[name] = (min_pos + limit_margin, max_pos - limit_margin)
 
 # Advances the simulation by n timesteps and exits if it equals -1
 def step(n=1):
@@ -117,26 +85,17 @@ def step(n=1):
 
 # Takes the list of vectors from the GA and applies each value to a leg in the corresponding order
 def apply_vector(vec):
-    vector_index = 0
+    i = 0
+    for motor in motors.values():
+        motor.setPosition(vec[i])
+        i += 1
 
-    for leg in leg_order:
-        for joint in joints:
-            motor_name = leg + "_" + joint
-            motor = motors[motor_name]
-            position = vec[vector_index]
-            motor.setPosition(position)
-            vector_index = vector_index + 1
-
-# Cycles through the legs and assigns them values for the standing position
+# Sets the motors to their standing position values
 def set_standing():
-    for leg in leg_order:
-        leg_positions = standing_pos[leg[0]]
-        for index in range(len(joints)):
-            joint_name = joints[index]
-            angle = leg_positions[index]
-            motor_name = leg + "_" + joint_name
-            motor = motors[motor_name]
-            motor.setPosition(angle)
+    i = 0
+    for motor in motors.values():
+        motor.setPosition(standing_pos[i])
+        i += 1
 
 set_standing() # Sets to standing position
 step(int(3000 / timestep)) # steps for 3 seconds so robot can settle
@@ -144,7 +103,7 @@ standing_height = gps.getValues()[2] # Fetches z coordinate and prints below
 print(f"Standing height Z = {standing_height:.4f} m")
 
 # Retrieves the top level node of the spider robot and assigns its translation and rotation to start_t and start_r
-body = robot.getFromDef("SPIDER_ROOT")
+body = robot.getSelf()
 trans_f = body.getField("translation")
 rot_f = body.getField("rotation")
 start_t = list(trans_f.getSFVec3f())
@@ -476,338 +435,3 @@ try:
     print("Saved fitness_plot.png")
 except ImportError:
     print("matplotlib not available in Webots Python - plot fitness_history.csv separately")
-
-# ========================= PART 2: NEURAL NETWORK =========================
-print("\n===== PART 2: Neural Network =====")
-
-# ---- Data ------------------------------------------------------------------
-def gait_at_phase(g, phi):
-    vector = []
-    for leg_i in range(8):
-        for joint_i in range(3):
-            gene_base = (leg_i * 3 + joint_i) * 3
-            angle = g[gene_base] + g[gene_base + 1] * math.sin(2 * math.pi * phi + g[gene_base + 2])
-            low, high = joint_bounds(leg_i, joint_i)
-
-            if angle < low:
-                angle = low
-            elif angle > high:
-                angle = high
-                
-            vector.append(angle)
-    return vector
-    
-print()
-
-def phase_features(phi):
-    phi = np.asarray(phi, dtype=float).flatten()
-    n = len(phi)
-    out = np.zeros((n, 4))
-    for i in range(n):
-        p = phi[i] * 2 * np.pi
-        out[i, 0] = np.sin(p)
-        out[i, 1] = np.cos(p)
-        out[i, 2] = np.sin(2 * p)
-        out[i, 3] = np.cos(2 * p)
-    return out
-
-n_in = 4
-n_out = 24
-phis = np.random.permutation(np.linspace(0, 1, nn_samples, endpoint=False))
-x_all = phase_features(phis)
-y_list = []
-for p in phis:
-    y_list.append(gait_at_phase(best_g, p))
-y_all = np.array(y_list)
-n_val = int(nn_valid_fraction * nn_samples)
-x_val = x_all[:n_val]
-y_val = y_all[:n_val]
-x_tr = x_all[n_val:]
-y_tr = y_all[n_val:]
-y_mean = y_tr.mean(axis=0)
-y_std = y_tr.std(axis=0)
-for j in range(len(y_std)):
-    if y_std[j] < 0.05:
-        y_std[j] = 0.05
-yn_tr = np.zeros_like(y_tr)
-for i in range(len(y_tr)):
-    for j in range(n_out):
-        yn_tr[i, j] = (y_tr[i, j] - y_mean[j]) / y_std[j]
-yn_val = np.zeros_like(y_val)
-for i in range(len(y_val)):
-    for j in range(n_out):
-        yn_val[i, j] = (y_val[i, j] - y_mean[j]) / y_std[j]
-print(f"Data: {len(x_tr)} train / {len(x_val)} validation samples (held-out phases)")
-
-# ---- Network  -------------------------------------------------
-class MLP:
-    def __init__(self, sizes, state=0):
-        rng = np.random.RandomState(state)
-
-        self.W = []
-        self.b = []
-        for k in range(len(sizes) - 1):
-            i = sizes[k]
-            o = sizes[k + 1]
-            self.W.append(rng.randn(i, o) * np.sqrt(1.0 / i))
-        for k in range(1, len(sizes)):
-            self.b.append(np.zeros((1, sizes[k])))
-
-        self.m = []
-        self.v = []
-        for p in self.W + self.b:
-            self.m.append(np.zeros_like(p))
-            self.v.append(np.zeros_like(p))
-        self.t = 0
-
-    def forward(self, X):
-        acts = [X]
-        for i in range(len(self.W)):
-            z = acts[-1] @ self.W[i] + self.b[i]
-            if i == len(self.W) - 1:
-                acts.append(z)
-            else:
-                acts.append(np.tanh(z))
-        return acts
-
-    def predict(self, X):
-        return self.forward(X)[-1]
-
-    def loss(self, X, Y):
-        return float(np.mean((self.predict(X) - Y) ** 2))
-
-    def backward(self, acts, Y):
-        n, k = Y.shape
-        delta = 2.0 * (acts[-1] - Y) / (n * k)
-        gW = [None] * len(self.W)
-        gb = [None] * len(self.W)
-        for i in reversed(range(len(self.W))):
-            gW[i] = acts[i].T @ delta
-            gb[i] = delta.sum(axis=0, keepdims=True)
-            if i > 0:
-                delta = (delta @ self.W[i].T) * (1.0 - acts[i] ** 2)
-        return gW + gb
-
-    def adam_step(self, grads, lr, b1=0.9, b2=0.999, eps=1e-8):
-        self.t += 1
-        params = self.W + self.b
-        for k in range(len(params)):
-            p = params[k]
-            g = grads[k]
-            self.m[k] = b1 * self.m[k] + (1 - b1) * g
-            self.v[k] = b2 * self.v[k] + (1 - b2) * g * g
-            mh = self.m[k] / (1 - b1 ** self.t)
-            vh = self.v[k] / (1 - b2 ** self.t)
-            p -= lr * mh / (np.sqrt(vh) + eps)
-
-def gradient_check(net, X, Y, n_checks=8, h=1e-5):
-    acts = net.forward(X)
-    grads = net.backward(acts, Y)
-    params = net.W + net.b
-    worst = 0.0
-    rng = np.random.RandomState(1)
-
-    for _ in range(n_checks):
-        k = rng.randint(len(params))
-        idx_list = []
-        for s in params[k].shape:
-            idx_list.append(rng.randint(s))
-        idx = tuple(idx_list)
-        old = params[k][idx]
-        params[k][idx] = old + h
-        lp = net.loss(X, Y)
-        params[k][idx] = old - h
-        lm = net.loss(X, Y)
-        params[k][idx] = old
-        num = (lp - lm) / (2 * h)
-        ana = grads[k][idx]
-        bottom = abs(num) + abs(ana)
-        if bottom < 1e-8:
-            bottom = 1e-8
-        err = abs(num - ana) / bottom
-        if err > worst:
-            worst = err
-
-    return worst
-
-net = MLP([n_in] + nn_hidden + [n_out], state=state)
-
-if nn_gradient:
-    err = gradient_check(net, x_tr[:16], yn_tr[:16])
-    if err < 1e-4:
-        label = "OK"
-    else:
-        label = "CHECK BACKPROP"
-    print(f"Gradient check: max relative error = {err:.2e} "
-          f"({label})")
-
-# ---- Training ---------------------------------------------------------------
-train_hist = []
-val_hist = []
-t0 = time.time()
-
-for epoch in range(1, nn_epochs + 1):
-    order = np.random.permutation(len(x_tr))
-    for s in range(0, len(order), nn_batch):
-        bi = order[s:s + nn_batch]
-        acts = net.forward(x_tr[bi])
-        grads = net.backward(acts, yn_tr[bi])
-        net.adam_step(grads, nn_learning)
-    train_hist.append(net.loss(x_tr, yn_tr))
-    val_hist.append(net.loss(x_val, yn_val))
-    print_every = max(1, nn_epochs // 10)
-    if epoch % print_every == 0 or epoch == 1:
-        print(
-            f"Epoch {epoch:4d}: "
-            f"train MSE={train_hist[-1]:.5f}  "
-            f"val MSE={val_hist[-1]:.5f}"
-            )
-scratch_time = time.time() - t0
-
-def denorm(yn):
-    return yn * y_std + y_mean
-
-pred_norm = net.predict(x_val)
-pred = denorm(pred_norm)
-total_err = 0.0
-count = 0
-for i in range(len(y_val)):
-    for j in range(n_out):
-        total_err = total_err + abs(pred[i, j] - y_val[i, j])
-        count = count + 1
-mean_abs_error = total_err / count
-print(f"From-scratch NN: val MAE = {mean_abs_error:.4f} rad ({math.degrees(mean_abs_error):.2f} deg), "
-      f"train time {scratch_time:.1f}s")
-
-# ---- Save model + generate NN gait -----------------------------------------
-save_dict = {}
-count = 0
-for w in net.W:
-    save_dict["arr_" + str(count)] = w
-    count = count + 1
-for b in net.b:
-    save_dict["arr_" + str(count)] = b
-    count = count + 1
-save_dict["y_mean"] = y_mean
-save_dict["y_std"] = y_std
-save_dict["hidden"] = np.array(nn_hidden)
-save_dict["n_layers"] = len(net.W)
-np.savez("spider_nn_model.npz", **save_dict)
-cycles_best = round(best_g[cycle_idx])
-gait_phi = np.zeros(n_vectors)
-for k in range(n_vectors):
-    gait_phi[k] = (cycles_best * k / n_vectors) % 1.0
-pred_norm = net.predict(phase_features(gait_phi))
-nn_gait = denorm(pred_norm)
-for k in range(n_vectors):
-    for j in range(24):
-        lo, hi = joint_bounds(j // 3, j % 3)
-        if nn_gait[k, j] < lo:
-            nn_gait[k, j] = lo
-        elif nn_gait[k, j] > hi:
-            nn_gait[k, j] = hi
-with open("nn_gait.csv", "w", newline="") as f:
-    writer = csv.writer(f)
-    for row in nn_gait.tolist():
-        writer.writerow(row)
-total_err = 0.0
-count = 0
-for k in range(n_vectors):
-    for j in range(24):
-        total_err = total_err + abs(nn_gait[k, j] - best_gait[k][j])
-        count = count + 1
-gait_mae = total_err / count
-print(f"NN gait vs GA gait over {n_vectors} vectors: MAE = {gait_mae:.4f} rad. Saved nn_gait.csv")
-
-# ---- Comparison with PyTorch -------------------------------------------------
-torch_val_mae = None
-torch_hist = None
-
-if nn_compare_pytorch:
-    try:
-        import torch
-        torch.manual_seed(state)
-        layers = []
-        prev = n_in
-        for h in nn_hidden:
-            layers.append(torch.nn.Linear(prev, h))
-            layers.append(torch.nn.Tanh())
-            prev = h
-        layers.append(torch.nn.Linear(prev, n_out))
-        tnet = torch.nn.Sequential(*layers)
-        opt = torch.optim.Adam(tnet.parameters(), lr=nn_learning)
-        xt = torch.tensor(x_tr, dtype=torch.float32)
-        yt = torch.tensor(yn_tr, dtype=torch.float32)
-        xv = torch.tensor(x_val, dtype=torch.float32)
-        yv = torch.tensor(yn_val, dtype=torch.float32)
-        torch_hist = []
-        t0 = time.time()
-        for epoch in range(nn_epochs):
-            perm = torch.randperm(len(xt))
-            for s in range(0, len(perm), nn_batch):
-                bi = perm[s:s + nn_batch]
-                opt.zero_grad()
-                loss = torch.nn.functional.mse_loss(tnet(xt[bi]), yt[bi])
-                loss.backward()
-                opt.step()
-            with torch.no_grad():
-                val_loss = torch.nn.functional.mse_loss(tnet(xv), yv)
-                torch_hist.append(float(val_loss))
-        torch_time = time.time() - t0
-        with torch.no_grad():
-            torch_pred = denorm(tnet(xv).numpy())
-        torch_val_mae = float(np.mean(np.abs(torch_pred - y_val)))
-    except ImportError:
-        print("PyTorch not installed in Webots' Python - skipping library comparison")
-
-# ---- Plots ---------------------------------------------------------------------
-try:
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    plt.figure()
-    plt.semilogy(train_hist, label="train (scratch)")
-    plt.semilogy(val_hist, label="validation (scratch)")
-    if torch_hist:
-        plt.semilogy(torch_hist, "--", label="validation (PyTorch)")
-    plt.xlabel("Epoch")
-    plt.ylabel("MSE (standardised)")
-    plt.grid(True, which="both")
-    plt.legend()
-    plt.title("NN training progress")
-    plt.savefig("nn_loss.png", dpi=150)
-    plt.close()
-
-    sort_idx = np.argsort(phis[:n_val])
-    val_phis_sorted = phis[:n_val][sort_idx]
-    pred_val = denorm(net.predict(x_val))
-
-    fig, axs = plt.subplots(2, 2, figsize=(9, 6))
-    axes = axs.flatten()
-    joints_to_plot = [1, 7, 13, 22]    
-
-    for k in range(4):
-        ax = axes[k]
-        j = joints_to_plot[k]
-        ax.plot(val_phis_sorted, y_val[sort_idx, j], "o", ms=3, label="target (GA)")
-        ax.plot(val_phis_sorted, pred_val[sort_idx, j], "-", label="NN")
-        ax.set_title(f"{leg_order[j // 3]} {joints[j % 3]}")
-        ax.set_xlabel("stride phase")
-        ax.set_ylabel("angle (rad)")
-
-    axs[0, 0].legend()
-    fig.tight_layout()
-    fig.savefig("nn_predictions.png", dpi=150)
-    plt.close(fig)
-    print("Saved nn_loss.png and nn_predictions.png")
-except ImportError:
-    print("matplotlib not available - plot the lists train_hist / val_hist separately")
-
-print()
-
-# ---- Compare in simulation ---------------------------------------------------
-if nn_test:
-    print("\nSimulation test (same fitness function):")
-    print(f"  GA gait : fitness = {evaluate_gait(best_gait):.3f}")
-    print(f"  NN gait : fitness = {evaluate_gait(nn_gait.tolist()):.3f}")

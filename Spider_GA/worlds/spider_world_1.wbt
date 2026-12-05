@@ -1,0 +1,87 @@
+#VRML_SIM R2025a utf8
+
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/backgrounds/protos/TexturedBackground.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/backgrounds/protos/TexturedBackgroundLight.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/floors/protos/RectangleArena.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/appearances/protos/Parquetry.proto"
+EXTERNPROTO "../protos/SpiderOctopod.proto"
+
+WorldInfo {
+}
+Viewpoint {
+  orientation 0.2263215932412541 0.13351956603591977 -0.9648580527302034 2.10660570776181
+  position 6.258693328920909 10.712529840385866 4.881404194231317
+}
+TexturedBackground {
+}
+TexturedBackgroundLight {
+}
+RectangleArena {
+  translation -1.28466 -0.505353 0
+  floorSize 100 100
+  floorAppearance Parquetry {
+    type "light strip"
+  }
+}
+Solid {
+  translation 50 50 0.5
+  children [
+    Shape {
+      geometry Box {
+        size 1 1 1
+      }
+    }
+  ]
+}
+SpiderOctopod {
+  hidden position_0_0 4.2176657753995446e-05
+  hidden position_0_1 -4.218008801579946e-05
+  hidden position_0_2 4.221545997167373e-05
+  hidden position_0_3 -4.221869530668027e-05
+  hidden position_0_4 -4.215688576546045e-05
+  hidden position_0_5 -4.2162796417662315e-05
+  hidden position_0_6 -4.705251865748374e-05
+  hidden position_0_7 4.37951101562583e-05
+  hidden rotation_2 -0.9999999984816458 2.1088343343584207e-05 5.091159127343739e-05 0.7854000010736354
+  hidden position_2_0 1.7689029947552165e-05
+  hidden rotation_3 0.9999999999999999 0 0 1.7689027801117704e-05
+  hidden position_3_0 4.369915032142507e-06
+  hidden rotation_4 1 0 0 4.3698782618695785e-06
+  hidden rotation_5 -0.9999999984813988 -2.109005847565787e-05 -5.091573195446191e-05 0.7854000010738141
+  hidden position_5_0 1.768896136674724e-05
+  hidden rotation_6 1 0 0 1.7688952484911476e-05
+  hidden position_6_0 4.369900713276174e-06
+  hidden rotation_7 1 0 0 4.3698782618695785e-06
+  hidden rotation_8 -0.999999998478851 2.110774446567932e-05 5.095842956615004e-05 0.7854000010756105
+  hidden position_8_0 1.7688894890040276e-05
+  hidden rotation_9 1 0 0 1.768890227392917e-05
+  hidden position_9_0 4.36989049722134e-06
+  hidden rotation_10 1 0 0 4.3698782618695785e-06
+  hidden rotation_11 -0.9999999984786176 -2.1109362134287615e-05 -5.096233495035526e-05 0.7854000010757805
+  hidden position_11_0 1.76888263278677e-05
+  hidden rotation_12 1 0 0 1.7688826957188468e-05
+  hidden position_12_0 4.3698703227642575e-06
+  hidden rotation_13 1 0 0 4.3698782618695785e-06
+  hidden rotation_14 0.9999999984830691 2.107845734256204e-05 -5.0887724436902626e-05 0.785400001072627
+  hidden position_14_0 -1.7689060688095648e-05
+  hidden rotation_15 -1 0 0 1.768905290644852e-05
+  hidden position_15_0 -4.369964414835668e-06
+  hidden rotation_16 -1 0 0 4.369979885763777e-06
+  hidden rotation_17 0.9999999984826435 2.1081412670681993e-05 -5.0894859205854255e-05 0.7854000010729327
+  hidden position_17_0 -1.7688994488916192e-05
+  hidden rotation_18 -1 0 0 1.768900269575126e-05
+  hidden position_18_0 -4.369957922296619e-06
+  hidden rotation_19 -1 0 0 4.369979885763777e-06
+  hidden rotation_20 0.9999999981102928 2.352627545986418e-05 -5.679726002580031e-05 0.7854000013362228
+  hidden position_20_0 -1.768892983272166e-05
+  hidden rotation_21 -1 0 0 1.768892737943814e-05
+  hidden position_21_0 -4.369947106908753e-06
+  hidden rotation_22 -1 0 0 4.369979885763777e-06
+  hidden rotation_23 0.9999999983628819 -2.1897570097497697e-05 5.286523083020758e-05 0.785400001157616
+  hidden position_23_0 -1.7688863283614537e-05
+  hidden rotation_24 -1 0 0 1.7688852062804333e-05
+  hidden position_24_0 -4.369932235810299e-06
+  hidden rotation_25 -1 0 0 4.369979885763777e-06
+  translation -0.40418084752407646 1.2734000932794298 0.13312676821219485
+  rotation 0.02180381112060796 -0.4735947495153462 0.8804729450994582 6.862399485276486e-07
+}
