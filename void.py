@@ -3,7 +3,9 @@ import json
 import csv
 import random
 import time
+from datetime import datetime
 import numpy as np
+import os
 from controller import Supervisor
 
 # ========================= GA SETTINGS (all tunable) =========================
@@ -328,6 +330,11 @@ def mutate(g, sigma_frac):
 # ========================= EVOLUTION LOOP =========================
 # This section evaluates each population, carries the strongest individuals forward, and creates new generations through selection, crossover, and mutation until a stopping condition is met.
 
+# Create a timestamped filename for this run and store generation logs
+run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+pop_log_filename = f"ga_populations_{run_timestamp}.txt"
+gen_logs = []
+
 # Create and score the first batch of random candidates.
 print("Evaluating generation 0...")
 population = []
@@ -346,6 +353,16 @@ best_g = population[best_idx]
 best_f = fitnesses[best_idx]
 history = []
 stale = 0
+
+# Record generation 0 data for the run text file
+gen0_avg = sum(fitnesses) / pop_size
+gen_logs.append({
+    "gen": 0,
+    "best_fit": best_f,
+    "best_ind": list(best_g),
+    "avg_fit": gen0_avg,
+    "individuals": [(fitnesses[i], list(population[i])) for i in range(pop_size)]
+})
 
 # Archive of top-K distinct (fitness, chromosome) pairs across evolution
 top_archive = []
@@ -430,6 +447,15 @@ for gen in range(1, generations + 1):
     avg = total / pop_size
     history.append((gen, gb, avg, worst))
 
+    # Record this generation's best, average, and all individuals for the run text file
+    gen_logs.append({
+        "gen": gen,
+        "best_fit": gb,
+        "best_ind": list(population[gb_idx]),
+        "avg_fit": avg,
+        "individuals": [(fitnesses[i], list(population[i])) for i in range(pop_size)]
+    })
+
     # Save any new overall best and track how long progress has stalled.
     if gb > best_f:
         best_f = gb
@@ -451,6 +477,31 @@ for gen in range(1, generations + 1):
         break
 
 print(f"Evolution finished. Best fitness = {best_f:.4f}")
+
+# Write best of each population at the top, averages below all bests, and all individuals below them
+os.makedirs("outputs", exist_ok=True)
+pop_log_path = os.path.join("outputs", pop_log_filename)
+with open(pop_log_path, "w") as f:
+    f.write("========================================\n")
+    f.write("BEST OF EACH POPULATION\n")
+    f.write("========================================\n")
+    for entry in gen_logs:
+        f.write(f"Gen {entry['gen']}: best_fitness={entry['best_fit']:.6f}\n")
+
+    f.write("\n========================================\n")
+    f.write("AVERAGE OF EACH POPULATION\n")
+    f.write("========================================\n")
+    for entry in gen_logs:
+        f.write(f"Gen {entry['gen']}: avg_fitness={entry['avg_fit']:.6f}\n")
+
+    f.write("\n========================================\n")
+    f.write("ALL INDIVIDUALS OF EACH POPULATION\n")
+    f.write("========================================\n")
+    for entry in gen_logs:
+        f.write(f"\n--- Generation {entry['gen']} ---\n")
+        for idx, (ind_fit, ind_genes) in enumerate(entry["individuals"]):
+            f.write(f"Individual {idx}: fitness={ind_fit:.6f} | genes={ind_genes}\n")
+print(f"Saved population log to {pop_log_path}")
 
 # ========================= OUTPUTS =========================
 best_gait = decode(best_g, n_vectors)
