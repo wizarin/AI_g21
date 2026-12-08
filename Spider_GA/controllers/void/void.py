@@ -9,36 +9,35 @@ from controller import Supervisor
 # ========================= GA SETTINGS =========================
 GA_settings = {
     "state": random.randint(1,1000),    # creates a random seed value for the GA to use
-    "pop_size": 30,                     # population size
+    "pop_size": 100,                     # population size
     "joint_limits": {
         "hip_joint": (-157, 157),
         "thigh_joint": (-157, 157),
         "knee_joint": (-200, 100)
     },
-    "generations": 50,                  # the maximum number of generations
-    "tournament_size": 3,               # the number of individuals in a tournament
-    "crossover_rate": 1,                # the probability that the crossover occurs
-    "mutation_rate": 0.1,               # the probability a gene will mutate
-    "sigma_start": 0.15,                # the strength of the mutation in the beginning
-    "sigma_end": 0.03,                  # the strength of the mutation at the end
-    "elites": 2,                        # the number of elite individuals carried to the next generation
-    "patience": 30,                     # the maximum generations allowed without improving
+    "generations": 100,                  # the maximum number of generations
+    "tournament_size": 4,               # the number of individuals in a tournament
+    "crossover_rate": 0.8,                # the probability that the crossover occurs
+    "mutation_rate": 0.01,               # the probability a gene will mutate
+    "sigma_start": 0.08,                # the strength of the mutation in the beginning
+    "sigma_end": 0.02,                  # the strength of the mutation at the end
+    "elites": 3,                        # the number of elite individuals carried to the next generation
+    "patience": 100,                     # the maximum generations allowed without improving
     "target_fitness": None,             # the optimal fitness for an individual before the simulation stops
     "individual_length": 300,           # the length of an individual
     "evaluation_size": 300,             # the amount of genes used in the fitness evaluation
     "vector_interval": 5,               # the interval between each vector
-    "f_height": 7,                     # the weight of the spider's height in terms of the fitness
-    "f_survival": 5,                    # # weight applied to how much of the gait is completed before failure
-    "f_forward": 7,                     # the weight of the spider's forward movement in terms of fitness
-    "f_sideways": 0.5,                  # the weight of the spider's sideways movement in terms of the fitness (negatively applied)
+    "f_height": 1,                     # the weight of the spider's height in terms of the fitness
+    "f_survival": 0,                    # weight applied to how much of the gait is completed before failure
+    "f_forward": 50,                     # the weight of the spider's forward movement in terms of fitness
+    "f_sideways": 15,                  # the weight of the spider's sideways movement in terms of the fitness (negatively applied)
     "z_drop": 0.15,                     # the minimum allowed height of the body
-    "height_gate": 0.7                  # if the spider's body goes below this height then the forward movement is worth less
+    "height_gate": 0.0                  # if the spider's body goes below this height then the forward movement is worth less
 }
 
 random.seed(GA_settings["state"]) # the random seed the GA simuulation is run at
 
 # ========================= ROBOT / LEGS =========================
-# This section defines the legs and joints of the spider, and sets up a Webots python controller, which enables it to be control the spider's movement and read values such as height and joint limits
 
 robot = Supervisor() # controller for physics objects 
 timestep = int(robot.getBasicTimeStep()) # duration of each simulation step in ms
@@ -93,14 +92,12 @@ step(int(3000 / timestep)) # steps for 3 seconds so robot can settle
 standing_height = gps.getValues()[2] # Fetches z coordinate and prints below
 print(f"Standing height Z = {standing_height:.4f} m")
 
-# Retrieves the top level node of the spider robot and assigns its translation and rotation to start_t and start_r
 body = robot.getSelf()
 trans_f = body.getField("translation")
 rot_f = body.getField("rotation")
 start_t = list(trans_f.getSFVec3f())
 start_r = list(rot_f.getSFRotation())
 
-# This resets the spider to a standing position. The spider is spawned at its original translation with its original rotation but 5cm higher so that it doesn't fall through the floor. 
 def reset_to_standing():
     body.resetPhysics() # removes any momentum from the spider so that it does not interfere with the spiders movement.   
     new_position = [start_t[0], start_t[1], start_t[2] + 0.05]
@@ -112,34 +109,29 @@ def reset_to_standing():
 
 # ========================= ENCODING =========================
 
-def pop_gen(chromosome):
-    pop = [[]]*GA_settings["pop_size"]
-    for i in range(GA_settings["pop_size"]):
-        # fresh copy per individual (see note 1 below)
-        individual = [[0.0]*len(chromosome[j]) for j in range(len(chromosome))]
-        for j in range(len(individual)):
-            for k in range(0, len(individual[j]), 3):
-                chromosome[j][k] = random.randint(-157,157)/100
-                chromosome[j][k+1] = random.randint(-157,157)/100
-                chromosome[j][k+2] = random.randint(-200,100)/100
-        pop[i] = individual
+def pop_gen():
+    pop = []
+    for _ in range(GA_settings["pop_size"]):
+        individual = []                                  # 300 vectors
+        for _ in range(GA_settings["individual_length"]):
+            vector = []                                  # 24 genes
+            for _ in leg_order:
+                vector.append(random.randint(-157, 157) / 100)   # hip
+                vector.append(random.randint(-157, 157) / 100)   # thigh
+                vector.append(random.randint(-200, 100) / 100)   # knee
+            individual.append(vector)
+        pop.append(individual)
     return pop
 
-chromosome = [[[]] * 24] * GA_settings["individual_length"]
-
-def decode(individual): # can call upon later
+def decode(individual):
     return individual
 
 
 # ========================= FITNESS ========================= # 
-# the fitness function evaluates how effective an individual is. individuals are rewards for staying stable, surviving longer, moving forwards and minimising sideways drift            #
-
-# this function decodes a chromosome into a sequence and passes it to the fitness evaluation, the score is returned to the GA for selection and breeding                        #
 def evaluate(individual):
     fitness = evaluate_gait(individual)
     return fitness
 
-# this function simulates the individual and record's the performance. the parameters encourage efficient and balanced walking behaviour
 def evaluate_gait(individual):
     reset_to_standing()                                             # same starting conditions
     start = gps.getValues()                                             # gets the spider x,y,z for reference
@@ -150,9 +142,7 @@ def evaluate_gait(individual):
         for _ in range(GA_settings["vector_interval"]):             # allows the spider time to move to the pose
             step()                                                  
             z_values.append(gps.getValues()[2])                     # appends the z height
-        completed_vectors = completed_vectors + 1                   # records the correct number of poses completed
-        #if z_values[-1] < GA_settings["z_drop"]:                    # checks if the z values is within the range
-        #    break                                                   # breaks if it is
+        completed_vectors = completed_vectors + 1                                                 # breaks if it is
     end = gps.getValues()                                           # checks the end position
 
     total_steps = len(individual) * GA_settings["vector_interval"]  # how many simulation steps has passed for the individual
@@ -172,11 +162,6 @@ def evaluate_gait(individual):
             - GA_settings["f_sideways"] * sideways)
     
 # ========================= GENETIC OPERATORS =========================
-# the genetic operators are in charge of creating the next generation
-# tournament selection chooses the fittest parents, crossover combines traits. mutations make sure the generation keeps improving
-
-# this function selects a parent by randomly selecting a small group of individuals, it return the individual with the highest fitness
-# this maintain diversity in the generation whilst making sure the strongest individual's genes proceed
 def tournament_select(pop, fits):
     contestants = random.sample(range(len(pop)), GA_settings["tournament_size"])
     best = contestants[0]
@@ -185,8 +170,6 @@ def tournament_select(pop, fits):
             best = i
     return pop[best]
 
-# this function swaps the leg movements between parents creating 2 new offsprings
-# this preserves strong movements and combines them with other strong movements, creating 2 new offsprings
 def leg_crossover(parent1, parent2):
     child1 = [row[:] for row in parent1]        # this copies parent1's vectors straight onto child1 creating a new list in the process
     child2 = [row[:] for row in parent2]        # this copies parent2's vectors straight onto child2 creating a new list in the process
@@ -199,8 +182,6 @@ def leg_crossover(parent1, parent2):
                     child2[vector_idx][start + joint] = parent1[vector_idx][start + joint]
     return child1, child2    
 
-# this function applies mutations to random genes to introduce variation
-# the mutation strength is contrlled by sigma_frac and all values are restricted to remain within valid joint limits
 def mutate(individual, sigma_frac):
     for vector in range(GA_settings["individual_length"]):              # loops through the 300 vectors
         for joint in range(24):                                         # loops through all the joints
@@ -215,11 +196,11 @@ def mutate(individual, sigma_frac):
     return individual
 
 # ========================= EVOLUTION LOOP =========================
-# This section evaluates each population, carries the strongest individuals forward, and creates new generations through selection, crossover, and mutation until a stopping condition is met.
+
 
 # Create and score the first batch of random candidates.
 print("Evaluating generation 0...")
-population = pop_gen(chromosome)                # generates the initial population
+population = pop_gen()                # generates the initial population
 fitnesses = []                                  # creates the list of fitnesses
 for individual in population:                   
     fitnesses.append(evaluate(individual))      # adds the fitness of the individual to the list
@@ -362,4 +343,6 @@ try:
     print("Saved fitness_plot.png")
 except ImportError:
     print("matplotlib not available in Webots Python - plot fitness_history.csv separately")
+
+
 
