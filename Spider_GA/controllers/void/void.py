@@ -200,6 +200,8 @@ def mutate(individual, sigma_frac):
 # Create a timestamped filename for this run and store generation logs
 run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 pop_log_filename = f"ga_populations_{run_timestamp}.txt"
+best_pop_log_filename = f"best_ga_populations_{run_timestamp}.txt"
+avg_pop_log_filename = f"avg_ga_populations_{run_timestamp}.txt"
 gen_logs = []
 
 # Create and score the first batch of random candidates.
@@ -328,20 +330,31 @@ print(f"Evolution finished. Best fitness = {best_fitness:.4f}")
 
 # Write best of each population at the top, averages below all bests, and all individuals below them
 os.makedirs("outputs", exist_ok=True)
-pop_log_path = os.path.join("outputs", pop_log_filename)
-with open(pop_log_path, "w") as f:
+
+# Write best of each population to a file
+best_pop_log_path = os.path.join("outputs", best_pop_log_filename)
+with open(best_pop_log_path, "w") as f:
     f.write("========================================\n")
     f.write("BEST OF EACH POPULATION\n")
     f.write("========================================\n")
     for entry in gen_logs:
         f.write(f"Gen {entry['gen']}: best_fitness={entry['best_fit']:.6f}\n")
+print(f"Saved best population log to {best_pop_log_path}")
 
+# Write average of each population to a file
+avg_pop_log_path = os.path.join("outputs", avg_pop_log_filename)
+with open(avg_pop_log_path, "w") as f:
     f.write("\n========================================\n")
     f.write("AVERAGE OF EACH POPULATION\n")
     f.write("========================================\n")
     for entry in gen_logs:
         f.write(f"Gen {entry['gen']}: avg_fitness={entry['avg_fit']:.6f}\n")
+print(f"Saved average population log to {avg_pop_log_path}")
 
+# Write all individuals to a file, 
+
+pop_log_path = os.path.join("outputs", pop_log_filename)
+with open(pop_log_path, "w") as f:
     f.write("\n========================================\n")
     f.write("ALL INDIVIDUALS OF EACH POPULATION\n")
     f.write("========================================\n")
