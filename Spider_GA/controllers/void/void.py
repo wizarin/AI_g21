@@ -2,6 +2,8 @@ import json
 import csv
 import random
 import numpy as np
+from datetime import datetime
+import os
 from controller import Supervisor
 
 # ========================= GA SETTINGS =========================
@@ -195,6 +197,12 @@ def mutate(individual, sigma_frac):
 
 # ========================= EVOLUTION LOOP =========================
 
+# Create a timestamped filename for this run and store generation logs
+run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+pop_log_filename = f"ga_populations_{run_timestamp}.txt"
+best_pop_log_filename = f"best_ga_populations_{run_timestamp}.txt"
+avg_pop_log_filename = f"avg_ga_populations_{run_timestamp}.txt"
+gen_logs = []
 
 # Create and score the first batch of random candidates.
 print("Evaluating generation 0...")
@@ -212,6 +220,16 @@ best_individual = population[best_idx]          # records the best individual
 best_fitness = fitnesses[best_idx]              # records the best fitness score
 history = []
 stale = 0                                       # starts no improvement counter
+
+# Record generation 0 data for the run text file
+gen0_avg = sum(fitnesses) / GA_settings["pop_size"]
+gen_logs.append({
+    "gen": 0,
+    "best_fit": best_fitness,
+    "best_ind": list(best_individual),
+    "avg_fit": gen0_avg,
+    "individuals": [(fitnesses[i], list(population[i])) for i in range(GA_settings["pop_size"])]
+})
 
 for generation in range(1, GA_settings["generations"] + 1):
     # Gradually reduce mutation size so later generations make smaller changes.
@@ -279,6 +297,15 @@ for generation in range(1, GA_settings["generations"] + 1):
     avg = total / GA_settings["pop_size"]
     history.append((generation, gen_best, avg, worst))
 
+    # Record this generation's best, average, and all individuals for the run text file
+    gen_logs.append({
+        "gen": generation,
+        "best_fit": gen_best,
+        "best_ind": list(population[gen_best_idx]),
+        "avg_fit": avg,
+        "individuals": [(fitnesses[i], list(population[i])) for i in range(GA_settings["pop_size"])]
+    })
+
     # Save any new overall best and track how long progress has stalled.
     if gen_best > best_fitness:
         best_fitness = gen_best
@@ -299,6 +326,44 @@ for generation in range(1, GA_settings["generations"] + 1):
         break
 
 print(f"Evolution finished. Best fitness = {best_fitness:.4f}")
+
+
+# Write best of each population at the top, averages below all bests, and all individuals below them
+os.makedirs("outputs", exist_ok=True)
+
+# Write best of each population to a file
+best_pop_log_path = os.path.join("outputs", best_pop_log_filename)
+with open(best_pop_log_path, "w") as f:
+    f.write("========================================\n")
+    f.write("BEST OF EACH POPULATION\n")
+    f.write("========================================\n")
+    for entry in gen_logs:
+        f.write(f"Gen {entry['gen']}: best_fitness={entry['best_fit']:.6f}\n")
+print(f"Saved best population log to {best_pop_log_path}")
+
+# Write average of each population to a file
+avg_pop_log_path = os.path.join("outputs", avg_pop_log_filename)
+with open(avg_pop_log_path, "w") as f:
+    f.write("\n========================================\n")
+    f.write("AVERAGE OF EACH POPULATION\n")
+    f.write("========================================\n")
+    for entry in gen_logs:
+        f.write(f"Gen {entry['gen']}: avg_fitness={entry['avg_fit']:.6f}\n")
+print(f"Saved average population log to {avg_pop_log_path}")
+
+# Write all individuals to a file, 
+
+pop_log_path = os.path.join("outputs", pop_log_filename)
+with open(pop_log_path, "w") as f:
+    f.write("\n========================================\n")
+    f.write("ALL INDIVIDUALS OF EACH POPULATION\n")
+    f.write("========================================\n")
+    for entry in gen_logs:
+        f.write(f"\n--- Generation {entry['gen']} ---\n")
+        for idx, (ind_fit, ind_genes) in enumerate(entry["individuals"]):
+            f.write(f"Individual {idx}: fitness={ind_fit:.6f} | genes={ind_genes}\n")
+print(f"Saved population log to {pop_log_path}")
+
 
 # ========================= OUTPUTS =========================
 best_gait = decode(best_individual)
