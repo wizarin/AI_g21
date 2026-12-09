@@ -5,6 +5,7 @@ import numpy as np
 from datetime import datetime
 import os
 from controller import Supervisor
+# set supervisor to true
 
 # ========================= GA SETTINGS =========================
 GA_settings = {
@@ -35,7 +36,7 @@ GA_settings = {
     "height_gate": 0.0                  # if the spider's body goes below this height then the forward movement is worth less
 }
 
-random.seed(GA_settings["state"]) # the random seed the GA simuulation is run at
+random.seed(GA_settings["state"]) # the random seed the GA simulation is run at
 
 # ========================= ROBOT / LEGS =========================
 
@@ -198,7 +199,6 @@ def mutate(individual, sigma_frac):
                 sigma = sigma_frac * (high - low)
                 new_angle = individual[vector][joint] + random.gauss(0, sigma)
                 individual[vector][joint] = min(max(new_angle, low), high)
-
     return individual
 
 # ========================= EVOLUTION LOOP =========================
@@ -239,7 +239,8 @@ gen_logs.append({
 
 for generation in range(1, GA_settings["generations"] + 1):
     # Gradually reduce mutation size so later generations make smaller changes.
-    sigma = GA_settings["sigma_start"] + (GA_settings["sigma_end"] - GA_settings["sigma_start"]) * generation / GA_settings["generations"]
+    #sigma = GA_settings["sigma_start"] + (GA_settings["sigma_end"] - GA_settings["sigma_start"]) * generation / GA_settings["generations"]
+    sigma = GA_settings["sigma_start"]
     order = []
     
     for i in range(GA_settings["pop_size"]):
@@ -386,6 +387,7 @@ with open("fitness_history.csv", "w", newline="") as f:
     for row in history:
         writer.writerow(row)
 
+# redo
 try:
     import matplotlib
     matplotlib.use("Agg")
@@ -412,6 +414,7 @@ try:
     print("Saved fitness_plot.png")
 except ImportError:
     print("matplotlib not available in Webots Python - plot fitness_history.csv separately")
+
 
 
 
