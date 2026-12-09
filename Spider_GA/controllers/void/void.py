@@ -5,6 +5,7 @@ import numpy as np
 from datetime import datetime
 import os
 from controller import Supervisor
+# set supervisor to true
 
 # ========================= GA SETTINGS =========================
 GA_settings = {
@@ -29,13 +30,13 @@ GA_settings = {
     "vector_interval": 5,               # the interval between each vector
     "f_height": 1,                     # the weight of the spider's height in terms of the fitness
     "f_survival": 0,                    # weight applied to how much of the gait is completed before failure
-    "f_forward": 50,                     # the weight of the spider's forward movement in terms of fitness
-    "f_sideways": 15,                  # the weight of the spider's sideways movement in terms of the fitness (negatively applied)
+    "f_forward": 10,                     # the weight of the spider's forward movement in terms of fitness
+    "f_sideways": 5,                  # the weight of the spider's sideways movement in terms of the fitness (negatively applied)
     "z_drop": 0.15,                     # the minimum allowed height of the body
     "height_gate": 0.0                  # if the spider's body goes below this height then the forward movement is worth less
 }
 
-random.seed(GA_settings["state"]) # the random seed the GA simuulation is run at
+random.seed(GA_settings["state"]) # the random seed the GA simulation is run at
 
 # ========================= ROBOT / LEGS =========================
 
@@ -109,16 +110,22 @@ def reset_to_standing():
 
 # ========================= ENCODING =========================
 
+
 def pop_gen():
     pop = []
     for _ in range(GA_settings["pop_size"]):
         individual = []                                  # 300 vectors
         for _ in range(GA_settings["individual_length"]):
             vector = []                                  # 24 genes
-            for _ in leg_order:
-                vector.append(random.randint(-157, 157) / 100)   # hip
-                vector.append(random.randint(-157, 157) / 100)   # thigh
-                vector.append(random.randint(-200, 100) / 100)   # knee
+            for leg in leg_order:
+                if leg[0] == "L":
+                    vector.append(random.uniform(-157, 157) / 100)   # hip
+                    vector.append(random.uniform(-125, -50) / 100)   # thigh
+                    vector.append(random.uniform(-50, 50) / 100)   # knee
+                else:
+                    vector.append(random.randint(-157, 157) / 100)   # hip
+                    vector.append(random.randint(50, 125) / 100)   # thigh
+                    vector.append(random.randint(-50, 50) / 100)   # knee
             individual.append(vector)
         pop.append(individual)
     return pop
@@ -192,7 +199,6 @@ def mutate(individual, sigma_frac):
                 sigma = sigma_frac * (high - low)
                 new_angle = individual[vector][joint] + random.gauss(0, sigma)
                 individual[vector][joint] = min(max(new_angle, low), high)
-
     return individual
 
 # ========================= EVOLUTION LOOP =========================
@@ -200,8 +206,7 @@ def mutate(individual, sigma_frac):
 # Create a timestamped filename for this run and store generation logs
 run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 pop_log_filename = f"ga_populations_{run_timestamp}.txt"
-best_pop_log_filename = f"best_ga_populations_{run_timestamp}.txt"
-avg_pop_log_filename = f"avg_ga_populations_{run_timestamp}.txt"
+final_pop_log_filename = f"final_ga_population_{run_timestamp}.txt"
 gen_logs = []
 
 # Create and score the first batch of random candidates.
@@ -233,7 +238,8 @@ gen_logs.append({
 
 for generation in range(1, GA_settings["generations"] + 1):
     # Gradually reduce mutation size so later generations make smaller changes.
-    sigma = GA_settings["sigma_start"] + (GA_settings["sigma_end"] - GA_settings["sigma_start"]) * generation / GA_settings["generations"]
+    #sigma = GA_settings["sigma_start"] + (GA_settings["sigma_end"] - GA_settings["sigma_start"]) * generation / GA_settings["generations"]
+    sigma = GA_settings["sigma_start"]
     order = []
     
     for i in range(GA_settings["pop_size"]):
@@ -294,6 +300,7 @@ for generation in range(1, GA_settings["generations"] + 1):
             gen_best_idx = i
         if score < worst:
             worst = score
+            gen_worst_idx = i
     avg = total / GA_settings["pop_size"]
     history.append((generation, gen_best, avg, worst))
 
@@ -315,8 +322,8 @@ for generation in range(1, GA_settings["generations"] + 1):
         stale += 1
 
     # Show the generation's results and stop if either stopping condition of fitness or non-improvements over time is met.
-    print(f"Gen {generation:3d}: best={gen_best:.3f} avg={avg:.3f} "
-          f"worst={worst:.3f} overall={best_fitness:.3f}")
+    print(f"Gen {generation:3d}: best={gen_best:.3f} (individual {gen_best_idx}) avg={avg:.3f} "
+          f"worst={worst:.3f} (individual {gen_worst_idx}) overall={best_fitness:.3f}")
 
     if stale >= GA_settings["patience"]:
         print("Early stop: no improvement.")
@@ -331,28 +338,7 @@ print(f"Evolution finished. Best fitness = {best_fitness:.4f}")
 # Write best of each population at the top, averages below all bests, and all individuals below them
 os.makedirs("outputs", exist_ok=True)
 
-# Write best of each population to a file
-best_pop_log_path = os.path.join("outputs", best_pop_log_filename)
-with open(best_pop_log_path, "w") as f:
-    f.write("========================================\n")
-    f.write("BEST OF EACH POPULATION\n")
-    f.write("========================================\n")
-    for entry in gen_logs:
-        f.write(f"Gen {entry['gen']}: best_fitness={entry['best_fit']:.6f}\n")
-print(f"Saved best population log to {best_pop_log_path}")
-
-# Write average of each population to a file
-avg_pop_log_path = os.path.join("outputs", avg_pop_log_filename)
-with open(avg_pop_log_path, "w") as f:
-    f.write("\n========================================\n")
-    f.write("AVERAGE OF EACH POPULATION\n")
-    f.write("========================================\n")
-    for entry in gen_logs:
-        f.write(f"Gen {entry['gen']}: avg_fitness={entry['avg_fit']:.6f}\n")
-print(f"Saved average population log to {avg_pop_log_path}")
-
 # Write all individuals to a file, 
-
 pop_log_path = os.path.join("outputs", pop_log_filename)
 with open(pop_log_path, "w") as f:
     f.write("\n========================================\n")
@@ -363,6 +349,18 @@ with open(pop_log_path, "w") as f:
         for idx, (ind_fit, ind_genes) in enumerate(entry["individuals"]):
             f.write(f"Individual {idx}: fitness={ind_fit:.6f} | genes={ind_genes}\n")
 print(f"Saved population log to {pop_log_path}")
+
+# Write final generation to a file
+final_pop_log_path = os.path.join("outputs", final_pop_log_filename)
+with open(final_pop_log_path, "w") as f:
+    f.write("\n========================================\n")
+    f.write("INDIVIDUALS OF FINAL POPULATION\n")
+    f.write("========================================\n")
+    final_entry = gen_logs[-1]
+    f.write(f"\n--- Generation {final_entry['gen']} ---\n")
+    for idx, (ind_fit, ind_genes) in enumerate(final_entry["individuals"]):
+        f.write(f"Individual {idx}: fitness={ind_fit:.6f} | genes={ind_genes}\n")
+print(f"Saved final population log to {final_pop_log_path}")
 
 
 # ========================= OUTPUTS =========================
@@ -380,6 +378,7 @@ with open("fitness_history.csv", "w", newline="") as f:
     for row in history:
         writer.writerow(row)
 
+# redo
 try:
     import matplotlib
     matplotlib.use("Agg")
@@ -406,6 +405,3 @@ try:
     print("Saved fitness_plot.png")
 except ImportError:
     print("matplotlib not available in Webots Python - plot fitness_history.csv separately")
-
-
-
