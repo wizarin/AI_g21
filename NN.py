@@ -6,17 +6,17 @@ import os
 
 # ========================= NN SETTINGS (all tunable) =========================
 NN_settings = {
-    "layer_sizes" = [96, 128, 64, 24],      # Number of neurons in each layer
-    "learning_rate" = 0.005,        # Adam optimised learning rate
-    "epochs" = 1000,                # number of epochs
-    "batch" = 32,                   # number of samples per training batch
-    "input_size" = 4,               # number of vectors used as the input
-    "training_data_split" = 0.7,    # percentage of data split for training
-    "valid_data_split" = 0.15,      # percentage of data split for validation
-    "test_data_split" = 0.15,       # percentage of data split for testing
-    "gradient" = True,              # a check of numerical gradient according to the backpropagation
-    "compare_pytorch" = True,       # compare against PyTorch
-    "test" = True                   # comapre GA and NN fitnesses in simulation
+    "layer_sizes" : [96, 128, 64, 24],      # number of neurons in each layer
+    "learning_rate" : 0.005,                # Adam optimised learning rate
+    "epochs" : 1000,                        # number of epochs
+    "batch" : 32,                           # number of samples per training batch
+    "input_size" : 4,                       # number of vectors used as the input
+    "training_data_split" : 0.7,            # percentage of data split for training
+    "valid_data_split" : 0.15,              # percentage of data split for validation
+    "test_data_split" : 0.15,               # percentage of data split for testing
+    "gradient" : True,                      # check of numerical gradient according to the backpropagation
+    "compare_pytorch" : True,               # compare against PyTorch
+    "test" : True                           # comapre GA and NN fitnesses in simulation
 }
 
 # ========================= NEURAL NETWORK =========================
