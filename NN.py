@@ -1,141 +1,126 @@
-np.random.seed(state) # the random seed the NN simulation is run at
+import csv
+import random
+import numpy as np
+from datetime import time
+import os
 
-# ========================= NN SETTINGS (Part 2, all tunable) =========================
-# (LEARNING STYLE, ADAM + XAVIER ETC)
-# (WHY THAT NUMBER OF HIDDEN LAYERS)
-nn_hidden = [64, 64] # the hidden layer sizes
-nn_learning = 0.005 # Adam optimised learning rate
-nn_epochs = 1000 # the number of epochs
-nn_batch = 32 # the number of sample per training batch
-nn_samples = 240 # phases sampled over one stride
-nn_valid_fraction = 0.2 # the percentage of data saved for validation
-nn_gradient = True # a check of numerical gradient according to the backpropagation
-nn_compare_pytorch = True # compare against PyTorch
-nn_test = True # comapre GA and NN fitnesses in simulation
+# ========================= NN SETTINGS (all tunable) =========================
+NN_settings = {
+    "layer_sizes" = [96, 128, 64, 24],      # Number of neurons in each layer
+    "learning_rate" = 0.005,        # Adam optimised learning rate
+    "epochs" = 1000,                # number of epochs
+    "batch" = 32,                   # number of samples per training batch
+    "input_size" = 4,               # number of vectors used as the input
+    "training_data_split" = 0.7,    # percentage of data split for training
+    "valid_data_split" = 0.15,      # percentage of data split for validation
+    "test_data_split" = 0.15,       # percentage of data split for testing
+    "gradient" = True,              # a check of numerical gradient according to the backpropagation
+    "compare_pytorch" = True,       # compare against PyTorch
+    "test" = True                   # comapre GA and NN fitnesses in simulation
+}
 
-# ========================= PART 2: NEURAL NETWORK =========================
-print("\n===== PART 2: Neural Network =====")
+# ========================= NEURAL NETWORK =========================
+
+np.random.seed(seed=0) # the random seed the NN simulation is run at
 
 # ---- Data ------------------------------------------------------------------
-def gait_at_phase(g, phi):
-    vector = []
-    for leg_i in range(8):
-        for joint_i in range(3):
-            gene_base = (leg_i * 3 + joint_i) * 3
-            angle = g[gene_base] + g[gene_base + 1] * math.sin(2 * math.pi * phi + g[gene_base + 2])
-            low, high = joint_bounds(leg_i, joint_i)
-
-            if angle < low:
-                angle = low
-            elif angle > high:
-                angle = high
-                
-            vector.append(angle)
-    return vector
-    
-print()
-
-def phase_features(phi):
-    phi = np.asarray(phi, dtype=float).flatten()
-    n = len(phi)
-    out = np.zeros((n, 4))
-    for i in range(n):
-        p = phi[i] * 2 * np.pi
-        out[i, 0] = np.sin(p)
-        out[i, 1] = np.cos(p)
-        out[i, 2] = np.sin(2 * p)
-        out[i, 3] = np.cos(2 * p)
-    return out
-
-n_in = 4
-n_out = 24
-phis = np.random.permutation(np.linspace(0, 1, nn_samples, endpoint=False))
-x_all = phase_features(phis)
-y_list = []
-for p in phis:
-    y_list.append(gait_at_phase(best_g, p))
-y_all = np.array(y_list)
-n_val = int(nn_valid_fraction * nn_samples)
-x_val = x_all[:n_val]
-y_val = y_all[:n_val]
-x_tr = x_all[n_val:]
-y_tr = y_all[n_val:]
-y_mean = y_tr.mean(axis=0)
-y_std = y_tr.std(axis=0)
-for j in range(len(y_std)):
-    if y_std[j] < 0.05:
-        y_std[j] = 0.05
-yn_tr = np.zeros_like(y_tr)
-for i in range(len(y_tr)):
-    for j in range(n_out):
-        yn_tr[i, j] = (y_tr[i, j] - y_mean[j]) / y_std[j]
-yn_val = np.zeros_like(y_val)
-for i in range(len(y_val)):
-    for j in range(n_out):
-        yn_val[i, j] = (y_val[i, j] - y_mean[j]) / y_std[j]
-print(f"Data: {len(x_tr)} train / {len(x_val)} validation samples (held-out phases)")
+# Take top 20% of final generation from GA
+# Split each individual into input/output pairs using NN_settings["input_size"]
+    # input: steps 1-4, output: step 5
+    # input: steps 2-5, output: step 6
+    # ...
+    # input: steps 295-299, output: step 300
+# Normalise the joint angles to be on a comparable numerical scale. Normalise each joint type
+# Currently angles are in different ranges so a higher range can have a larger impact on learning
+    # Find mean and standard deviation across all angles in the data set for each joint type. 3 means and 3 SD
+    # normalised x = (x - mean) / standard_deviation
+    # de-normalise predicted output using inverse function
+# Split dataset into training, validation and test data
 
 # ---- Network  -------------------------------------------------
 class MLP:
-    def __init__(self, sizes, state=0):
+    def __init__(self, layer_sizes, state=0):
         rng = np.random.RandomState(state)
 
-        self.W = []
-        self.b = []
-        for k in range(len(sizes) - 1):
-            i = sizes[k]
-            o = sizes[k + 1]
-            self.W.append(rng.randn(i, o) * np.sqrt(1.0 / i))
-        for k in range(1, len(sizes)):
-            self.b.append(np.zeros((1, sizes[k])))
+        # stores 2D NumPy arrays for each layer
+        self.weights = []
+        self.biases = []
 
-        self.m = []
-        self.v = []
-        for p in self.W + self.b:
+        # Initialise weights and biases
+        for layer in range(len(layer_sizes) - 1):
+            i = layer_sizes[layer]      # Number of input neurons for current layer
+            o = layer_sizes[layer + 1]  # Number of output neurons for current layer
+            if layer == len(layer_sizes) - 2:
+                # Xavier initialisation for output layer
+                scale = np.sqrt(2.0 / (i + o))
+            else:
+                # He initialisation for hidden layers
+                scale = np.sqrt(2.0 / i)
+            self.weights.append(rng.randn(i, o) * scale)
+            self.biases.append(np.zeros((1, o)))
+
+        # Initialise arrays of zeroes for the two moving averages used in Adam optimisation
+        self.m = []         # First moment - moving average of gradients
+        self.v = []         # Second moment - moving average of squared gradients
+        for p in self.weights + self.biases:
             self.m.append(np.zeros_like(p))
             self.v.append(np.zeros_like(p))
         self.t = 0
 
+    # Feedforward function, returns history of outputs at each layer
+    # Can be used to run batches of samples as NumPy matrix multiplication (@) supports batch inputs
     def forward(self, X):
-        acts = [X]
-        for i in range(len(self.W)):
-            z = acts[-1] @ self.W[i] + self.b[i]
-            if i == len(self.W) - 1:
-                acts.append(z)
+        activations = [X]   # first layer of acitvation history is the input layer
+        for i in range(len(self.weights)):
+            weighted_sum = activations[-1] @ self.weights[i] + self.biases[i]
+            if i == len(self.weights) - 1:
+                # Output layer is linear, no activation function
+                activations.append(weighted_sum)
             else:
-                acts.append(np.tanh(z))
-        return acts
+                # Apply ReLU activation function
+                activations.append(np.maximum(0, weighted_sum))
+        return activations
 
+    # Prediction is the output from final layer of feedforward function
     def predict(self, X):
         return self.forward(X)[-1]
 
+    # Loss function using Mean Squared Error
     def loss(self, X, Y):
         return float(np.mean((self.predict(X) - Y) ** 2))
 
-    def backward(self, acts, Y):
-        n, k = Y.shape
-        delta = 2.0 * (acts[-1] - Y) / (n * k)
-        gW = [None] * len(self.W)
-        gb = [None] * len(self.W)
-        for i in reversed(range(len(self.W))):
-            gW[i] = acts[i].T @ delta
-            gb[i] = delta.sum(axis=0, keepdims=True)
+    # Iterates backwards through the network to calculate the gradients of weights and biases at each layer
+    def backward(self, activations, target_outputs):
+        n, k = target_outputs.shape                                  # number of samples in batch, number of output neurons
+        delta = 2.0 * (activations[-1] - target_outputs) / (n * k)   # Derivative of MSE loss function with respect to each predicted output at the output layer
+        gW = [None] * len(self.weights)                 # Gradients of the weights at each layer
+        gb = [None] * len(self.weights)                 # Gradients of the biases at each layer
+        # Step through network layers backwards
+        for i in reversed(range(len(self.weights))):
+            gW[i] = activations[i].T @ delta            # Weight gradients = Transposed output of previous layer multiplied by gradients of errors at this layer 
+            gb[i] = delta.sum(axis=0, keepdims=True)    # Bias gradients are the sum of each column in the delta matrix, gives one bias gradient per neuron
             if i > 0:
-                delta = (delta @ self.W[i].T) * (1.0 - acts[i] ** 2)
+                # Update derivative for next layer
+                delta = (delta @ self.weights[i].T) * (1.0 - activations[i] ** 2)
         return gW + gb
 
-    def adam_step(self, grads, lr, b1=0.9, b2=0.999, eps=1e-8):
-        self.t += 1
-        params = self.W + self.b
+    # Applies Adam optimisation to update all weights and biases using adaptive learning rate and momentum
+    def adam_step(self, gradients, learning_rate, b1=0.9, b2=0.999, eps=1e-8):
+        self.t += 1                             # Tracks number of updates, used in bias correction
+        params = self.weights + self.biases     # Combined parameters so they can be updated using the same loop
         for k in range(len(params)):
-            p = params[k]
-            g = grads[k]
-            self.m[k] = b1 * self.m[k] + (1 - b1) * g
-            self.v[k] = b2 * self.v[k] + (1 - b2) * g * g
+            p, g = params[k], gradients[k]
+            # Update moving averages
+            self.m[k] = b1 * self.m[k] + (1 - b1) * g           # First moment - Moving average of gradients, exponentially weighted using beta1(b1) hyperparameter
+            self.v[k] = b2 * self.v[k] + (1 - b2) * (g ** 2)    # Second moment - Moving average of squared gradients, exponentially weighted using beta2(b2) hyperparameter
+            # Bias correction - Adjusts both moment values to compensate for initial moment values being 0
             mh = self.m[k] / (1 - b1 ** self.t)
             vh = self.v[k] / (1 - b2 ** self.t)
-            p -= lr * mh / (np.sqrt(vh) + eps)
+            # Update parameter using adaptive learning rate
+            p -= learning_rate * mh / (np.sqrt(vh) + eps)
 
+
+# Check that backwards() function produces correct gradients by calculating them in a different way and comparing
 def gradient_check(net, X, Y, n_checks=8, h=1e-5):
     acts = net.forward(X)
     grads = net.backward(acts, Y)
@@ -166,9 +151,9 @@ def gradient_check(net, X, Y, n_checks=8, h=1e-5):
 
     return worst
 
-net = MLP([n_in] + nn_hidden + [n_out], state=state)
+net = MLP(NN_settings["layer_size"])
 
-if nn_gradient:
+if NN_settings["gradient"]:
     err = gradient_check(net, x_tr[:16], yn_tr[:16])
     if err < 1e-4:
         label = "OK"
@@ -178,17 +163,18 @@ if nn_gradient:
           f"({label})")
 
 # ---- Training ---------------------------------------------------------------
+# Function to train network train(epochs, batch_size)
 train_hist = []
 val_hist = []
 t0 = time.time()
 
-for epoch in range(1, nn_epochs + 1):
+for epoch in range(1, NN_settings["epochs"] + 1):
     order = np.random.permutation(len(x_tr))
     for s in range(0, len(order), nn_batch):
         bi = order[s:s + nn_batch]
-        acts = net.forward(x_tr[bi])
-        grads = net.backward(acts, yn_tr[bi])
-        net.adam_step(grads, nn_learning)
+        activations = net.forward(x_tr[bi])
+        grads = net.backward(activations, yn_tr[bi])
+        net.adam_step(grads, NN_settings["learning_rate"])
     train_hist.append(net.loss(x_tr, yn_tr))
     val_hist.append(net.loss(x_val, yn_val))
     print_every = max(1, nn_epochs // 10)
@@ -216,18 +202,19 @@ print(f"From-scratch NN: val MAE = {mean_abs_error:.4f} rad ({math.degrees(mean_
       f"train time {scratch_time:.1f}s")
 
 # ---- Save model + generate NN gait -----------------------------------------
+# Function to save the model and write it to a file
 save_dict = {}
 count = 0
-for w in net.W:
+for w in net.weights:
     save_dict["arr_" + str(count)] = w
     count = count + 1
-for b in net.b:
+for b in net.biases:
     save_dict["arr_" + str(count)] = b
     count = count + 1
 save_dict["y_mean"] = y_mean
 save_dict["y_std"] = y_std
 save_dict["hidden"] = np.array(nn_hidden)
-save_dict["n_layers"] = len(net.W)
+save_dict["n_layers"] = len(net.weights)
 np.savez("spider_nn_model.npz", **save_dict)
 cycles_best = round(best_g[cycle_idx])
 gait_phi = np.zeros(n_vectors)
