@@ -36,6 +36,10 @@ np.random.seed(seed=0) # the random seed the NN simulation is run at
     # normalised x = (x - mean) / standard_deviation
     # de-normalise predicted output using inverse function
 # Split dataset into training, validation and test data
+def data():
+    pass
+
+# Function to de-normalise a 1x24 vector (a prediction)
 
 # ---- Network  -------------------------------------------------
 class MLP:
@@ -164,42 +168,46 @@ if NN_settings["gradient"]:
 
 # ---- Training ---------------------------------------------------------------
 # Function to train network train(epochs, batch_size)
-train_hist = []
-val_hist = []
-t0 = time.time()
+def train(data, epochs, batch_size):
+    train_hist = []
+    val_hist = []
+    t0 = time.time()
 
-for epoch in range(1, NN_settings["epochs"] + 1):
-    order = np.random.permutation(len(x_tr))
-    for s in range(0, len(order), nn_batch):
-        bi = order[s:s + nn_batch]
-        activations = net.forward(x_tr[bi])
-        grads = net.backward(activations, yn_tr[bi])
-        net.adam_step(grads, NN_settings["learning_rate"])
-    train_hist.append(net.loss(x_tr, yn_tr))
-    val_hist.append(net.loss(x_val, yn_val))
-    print_every = max(1, nn_epochs // 10)
-    if epoch % print_every == 0 or epoch == 1:
-        print(
-            f"Epoch {epoch:4d}: "
-            f"train MSE={train_hist[-1]:.5f}  "
-            f"val MSE={val_hist[-1]:.5f}"
-            )
-scratch_time = time.time() - t0
+    for epoch in range(1, epochs + 1):
+        order = np.random.permutation(len(data["training_inputs"]))
+        for s in range(0, len(order), batch_size):
+            bi = order[s:s + batch_size]
+            activations = net.forward(data["training_inputs"][bi])
+            grads = net.backward(activations, data["training_outputs"][bi])
+            net.adam_step(grads, NN_settings["learning_rate"])
+        train_hist.append(net.loss(data["training_inputs"], data["training_outputs"]))
+        val_hist.append(net.loss(data["validation_inputs"], data["validation_outputs"]))
+        print_every = max(1, epochs // 10)
+        if epoch % print_every == 0 or epoch == 1:
+            print(
+                f"Epoch {epoch:4d}: "
+                f"train MSE={train_hist[-1]:.5f}  "
+                f"val MSE={val_hist[-1]:.5f}"
+                )
+    scratch_time = time.time() - t0
+    return scratch_time, train_hist, val_hist
 
-def denorm(yn):
-    return yn * y_std + y_mean
+## Denorm function should be defined next to normalisation function
+# def denorm(yn):
+#     return yn * y_std + y_mean
 
-pred_norm = net.predict(x_val)
-pred = denorm(pred_norm)
-total_err = 0.0
-count = 0
-for i in range(len(y_val)):
-    for j in range(n_out):
-        total_err = total_err + abs(pred[i, j] - y_val[i, j])
-        count = count + 1
-mean_abs_error = total_err / count
-print(f"From-scratch NN: val MAE = {mean_abs_error:.4f} rad ({math.degrees(mean_abs_error):.2f} deg), "
-      f"train time {scratch_time:.1f}s")
+## Runs predictions using validation data, denormalises them. Calculates MAE
+# pred_norm = net.predict(x_val)
+# pred = denorm(pred_norm)
+# total_err = 0.0
+# count = 0
+# for i in range(len(y_val)):
+#     for j in range(n_out):
+#         total_err = total_err + abs(pred[i, j] - y_val[i, j])
+#         count = count + 1
+# mean_abs_error = total_err / count
+# print(f"From-scratch NN: val MAE = {mean_abs_error:.4f} rad ({math.degrees(mean_abs_error):.2f} deg), "
+#       f"train time {scratch_time:.1f}s")
 
 # ---- Save model + generate NN gait -----------------------------------------
 # Function to save the model and write it to a file
@@ -330,7 +338,33 @@ except ImportError:
 print()
 
 # ---- Compare in simulation ---------------------------------------------------
-if nn_test:
-    print("\nSimulation test (same fitness function):")
-    print(f"  GA gait : fitness = {evaluate_gait(best_gait):.3f}")
-    print(f"  NN gait : fitness = {evaluate_gait(nn_gait.tolist()):.3f}")
+## Needs to be in seperate py file or we combine GA and NN files
+# if nn_test:
+#     print("\nSimulation test (same fitness function):")
+#     print(f"  GA gait : fitness = {evaluate_gait(best_gait):.3f}")
+#     print(f"  NN gait : fitness = {evaluate_gait(nn_gait.tolist()):.3f}")
+
+
+def main():
+    nn = MLP(NN_settings["layer_size"])
+    data = data()
+
+    train_time, train_hist, val_hist = nn.train(data, NN_settings["epochs"], NN_settings["batch"])
+    print(f"Training complete. Time taken:{train_time}") # Include MAE?
+
+    # nn.test()
+        # Test trained model using training data
+        # Produce overfit/underfit graph in outputs folder
+
+    # save_model(nn)
+        # Output trained parameters to text file in outputs folder
+
+    # nn.predict_gait()
+        # Uses trained model to output a 300 step gait using first steps of best gait as input
+        # Use prediction as part of input for next prediction
+
+    # save_model(nn)
+        # Output to text file in outputs folder
+
+    # plots(train_hist, val_hist)
+        # Output plots to outputs folder
