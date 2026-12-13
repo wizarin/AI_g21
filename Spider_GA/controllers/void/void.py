@@ -10,13 +10,13 @@ from controller import Supervisor
 # Everything that might need tuning is in this dictionary.          #
 
 GA_settings = {
-    "pop_size": 100,                                                    # population size
+    "pop_size": 10,                                                    # population size
     "joint_limits": {
         "hip_joint": (-157, 157),                                       # the lower and upper limits for the spider's hip joint
         "thigh_joint": (-157, 157),                                     # the lower and upper limits for the spider's thigh joint
         "knee_joint": (-200, 100)                                       # the lower and upper limits for the spider's knee joint
     },
-    "generations": 100,                                                 # the maximum number of generations
+    "generations": 10,                                                 # the maximum number of generations
     "tournament_size": 4,                                               # the number of individuals in a tournament
     "crossover_rate": 0.8,                                              # the probability that the crossover occurs
     "mutation_rate": 0.01,                                              # the probability a gene will mutate
@@ -241,7 +241,9 @@ def run_ga(bot):
         "best_fit": best_fitness,                                       # best fitness in this generation
         "best_ind": list(best_individual),                              # the best individual in this generation
         "avg_fit": gen0_avg,                                            # average fitness in this generation
-        "individuals": [(fitnesses[i], list(population[i])) for i in range(GA_settings["pop_size"])]   # every individual with its fitness
+        "individuals": sorted([(fitnesses[i], list(population[i])) 
+                               for i in range(GA_settings["pop_size"])],
+                               key=lambda x: x[0], reverse=True)        # every individual with its fitness, best first
     })
 
     for generation in range(1, GA_settings["generations"] + 1):         # runs once per generation
@@ -278,7 +280,8 @@ def run_ga(bot):
             if random.random() < GA_settings["crossover_rate"]:         # decides whether crossover happens
                 child1, child2 = leg_crossover(parent1, parent2)        # swaps legs between the parents
             else:
-                child1, child2 = list(parent1), list(parent2)           # no crossover, the children are copies of the parents
+                child1 = [row[:] for row in parent1]
+                child2 = [row[:] for row in parent2]                    # no crossover, the children are copies of the parents
             mutated1 = mutate(child1, sigma)                            # randomly nudges some of the first child's genes
             mutated2 = mutate(child2, sigma)                            # randomly nudges some of the second child's genes
 
@@ -316,7 +319,9 @@ def run_ga(bot):
             "best_fit": gen_best,                                       # best fitness in this generation
             "best_ind": list(population[gen_best_idx]),                 # the best individual in this generation
             "avg_fit": avg,                                             # average fitness in this generation
-            "individuals": [(fitnesses[i], list(population[i])) for i in range(GA_settings["pop_size"])]   # every individual with its fitness
+            "individuals": sorted([(fitnesses[i], list(population[i])) 
+                                   for i in range(GA_settings["pop_size"])],
+                                   key=lambda x: x[0], reverse=True)    # every individual with its fitness, best first
         })
 
         # Save any new overall best and track how long progress has stalled.
@@ -452,5 +457,7 @@ def main():
     save_history(history)                                               # saves the fitness history
     plot_history(history)                                               # saves the fitness plot
 
+if __name__ == "__main__":
+    main()
 if __name__ == "__main__":
     main()
