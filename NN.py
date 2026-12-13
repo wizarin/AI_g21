@@ -211,7 +211,7 @@ def train(nn, data, epochs, batch_size):
 # def denorm(yn):
 #     return yn * y_std + y_mean
 
-## Runs predictions using validation data, denormalises them. Calculates MAE
+## Runs predictions using validation data, denormalises them. Calculates MAE. Not sure wwhere to put or when to use.
 # pred_norm = net.predict(x_val)
 # pred = denorm(pred_norm)
 # total_err = 0.0
@@ -229,18 +229,19 @@ def train(nn, data, epochs, batch_size):
 # Have to separate generating NN gait
 def save_model(nn, data):
     save_dict = {}
-    count = 0
-    for w in net.weights:
-        save_dict["arr_" + str(count)] = w
-        count = count + 1
-    for b in net.biases:
-        save_dict["arr_" + str(count)] = b
-        count = count + 1
-    save_dict["y_mean"] = y_mean
-    save_dict["y_std"] = y_std
-    save_dict["hidden"] = np.array(nn_hidden)
-    save_dict["n_layers"] = len(net.weights)
+    # Save each set of weights and biases, labelled with the layer
+    for i, w in enumerate(nn.weights):
+        save_dict["weight_" + i] = w
+    for i, b in enumerate(nn.biases):
+        save_dict["bias_" + i] = b
+    # Other values saved for model reconstruction
+    save_dict["n_layers"] = len(data["layer_sizes"])
+    save_dict["layer_sizes"] = data["layer_sizes"]
+    save_dict["joint_1_mean"] = data["norm_dict"]["joint_1_mean"]
+    save_dict["joint_1_std"] = data["norm_dict"]["joint_1_std"]
+
     np.savez("spider_nn_model.npz", **save_dict)
+
     cycles_best = round(best_g[cycle_idx])
     gait_phi = np.zeros(n_vectors)
     for k in range(n_vectors):
