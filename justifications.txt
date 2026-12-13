@@ -1,16 +1,20 @@
 ### Run size
 Our GA has a population of 100 and number of generations of 100. We chose these values because it gives us a great level of diversity of individuals and gives the GA loads of generations to allow it ample opportunity to evolve and improve. 
 The stopping condition for the GA is when it reaches the 100th generation. We decided this so the GA could continue improve the fitness. 
+We have settings for target fitness and patience, which are tunable and could be changed at a later date. Target fitness is set to none and patience is set to 100 which means that they do not currently affect the GA. This is because we are aiming for the highest fitness individual and do not want to stop it early.
 
 
 ### Chromosome encoding 
-We have decided to represent our chromosome as a 300 by 24 matrix oj joint angles. Each individual is an ordered sequence of 300 poses made up of 24 joint angles, which correspond to the hip, thigh and knee of each of the spider's eight legs.
-These 300 poses represent the full gait of the spider. We decided to structure the chromosome like this as we wanted to evolve the full gait as we could run it directly in Webots and see how the spider was moving.
-We initiated the starting thigh and knee angles of the initial population to be within a narrower range than it could normally. This was to ensure that its starting pose wouldn't have its legs up in the air. We tried running it many times without it being restricted we realised that much of the time the legs were flailing around in the air and were not near the ground meaning the spider wasn't moving too far.
+We have decided to represent our chromosome as a 300 by 24 matrix of joint angles. Each individual is an ordered sequence of 300 poses made up of 24 joint angles, which correspond to the hip, thigh and knee of each of the spider's eight legs.
+These 300 poses represent the full gait of the spider. We decided to structure the chromosome like this as we wanted to evolve the full gait as we could run it directly in Webots and see how the spider was moving. We also wanted each step of the 300 gait to influence the next step.
+We seeded the starting thigh and knee angles of the initial population to be within a narrower range than it could normally. This was to ensure that its starting pose wouldn't have its legs up in the air. We tried running it many times without it being restricted we realised that much of the time the legs were flailing around in the air and were not near the ground meaning the spider wasn't moving too far.
 
 
 ### Fitness function
-Our fitness function is calculated from the height of the spider, the forward movement and the sideways drift. The forward movement is the most heavily weighted (weight of 10) as we believe that it is the most important factor. It is calculated as the displacement from the start on the x-axis. The next most important factor is the sideways drift (weight of 5) which we negatively apply. This is the displacement sideways on the y-axis. This is because we realised that the sideways movement of the spider was affecting how far it was moving forward so we added it to help keep it in a straight line. The final and least weighted part of the fitness is the height (weight of 1) of the spider, calculated from the spider's average height. We consider the height, because before we considered it the spider would just drag itself along the floor. By factoring height into the equation we made it look more like how a spider moves and also encourage it to move further. We gave it the lowest weight, because while it is important we didn't want to prioritise it standing over it actually walking and moving forward.
+Our fitness function is calculated from the height of the spider, the forward movement and the sideways drift. 
+The forward movement is the most heavily weighted (weight of 10) as we believe that it is the most important factor. It is calculated as the displacement from the start on the x-axis. 
+The next most important factor is the sideways drift (weight of 5) which we negatively apply. This is the displacement sideways on the y-axis. This is because we realised that the sideways movement of the spider was affecting how far it was moving forward so we added it to help keep it in a straight line. 
+The final and least weighted part of the fitness is the height (weight of 1) of the spider, calculated from the spider's average height. We consider the height, because before we considered it the spider would just drag itself along the floor. By factoring height into the equation we made it look more like how a spider moves and also encourage it to move further. We gave it the lowest weight, because while it is important we didn't want to prioritise it standing over it actually walking and moving forward.
 
 
 ### Elitism
@@ -18,13 +22,20 @@ In order to preserve the very best of our populations we employed elitism. Befor
 
 
 ### Selection
-For our selection process, we decided to use tournament rather than roulette wheel. We came to this decision because we wanted to give the more fit individuals a higher chance of being selected as tournament will select the individual with the highest fitness from each tournament. 
-
-*****We settled on a tournament size of 4 because this gives us *****
+For our selection process, we decided to use tournament rather than roulette wheel. We came to this decision because we wanted to give the more fit individuals a higher chance of being selected. Tournament will select the individual with the highest fitness from each tournament of random individuals. 
+We didn't want to have too big of a tournament size because that means a higher selection preasure and a higher select preasure can result in premature conversion. We already had a problem with stagnation so went with a smaller tournament size of 4 to encourage diversity
 
 
 ### Crossover and mutation
 For crossover, each individual has an 80% chance to undergo crossover. During crossover, there is an 80% probability of swapping a leg's thigh, knee and hip joints at a specific pose. 
+The probability that a joint is mutated is 1%. We chose 1% because we didn't want introduce too much mutation as a too high mutation rate would destroy much of the work done by the selection and crossover, but a low mutation rate like 1% makes sure that it doesn't stagnate. 
+We have it so that as the GA progresses through further generations the size of the changes by which joints are mutated gradually decreases. This is to ensure that good gaits were not lost through too big of a mutation. We tried it with and without a decreasing mutation ammount and found that the runs with it performed much better. 
+When there was no decreasing mutation size, we found that there was more oscilation in the worst individual and was therefore not as reliable.
 
-The probability that a joint is mutated is 1%. We chose 1% because we didn't want introduce too much mutation as a too high mutation rate would destroy much of the work done by the selection and crossover, but a low mutation rate like 1% makes sure that it doesn't stagnate. Originally we had it so that as the GA progresses through further generations the size of the changes by which joints are mutated gradually decreases. This was to ensure that good gaits were not lost through too big of a mutation. We tried it with and without a decreasing mutation ammount, but found that the runs without it performed much better.
 
+## Evolution 
+To ensure fairness among the individuals, we reset the spider robot to the same standing position. This means that the gaits can be more accuratly compared with each other instead of them all starting in random positions. 
+
+
+## Outputs
+We record the final population of the GA and save it to a text file. We have done this so that the outputs of the GA can be used to train the neural network.
