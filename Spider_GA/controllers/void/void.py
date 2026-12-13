@@ -4,19 +4,20 @@ import random
 from datetime import datetime
 import os
 from controller import Supervisor
+#from compareGAandNN import best_GA_individual, best_NN_individual
 
 # ========================== GA Settings =========================== #
 # Central dictionary of settings for the genetic algorithm.         #
 # Everything that might need tuning is in this dictionary.          #
 
 GA_settings = {
-    "pop_size": 100,                                                    # population size
+    "pop_size": 3,                                                    # population size
     "joint_limits": {
         "hip_joint": (-157, 157),                                       # the lower and upper limits for the spider's hip joint
         "thigh_joint": (-157, 157),                                     # the lower and upper limits for the spider's thigh joint
         "knee_joint": (-200, 100)                                       # the lower and upper limits for the spider's knee joint
     },
-    "generations": 100,                                                 # the maximum number of generations
+    "generations": 10,                                                 # the maximum number of generations
     "tournament_size": 4,                                               # the number of individuals in a tournament
     "crossover_rate": 0.8,                                              # the probability that the crossover occurs
     "mutation_rate": 0.01,                                              # the probability a gene will mutate
@@ -469,6 +470,46 @@ def main():
     save_best(best_individual, best_fitness)                            # saves the best gait
     save_history(history)                                               # saves the fitness history
     plot_history(history)                                               # saves the fitness plot
+
+    from ast import literal_eval
+    from pathlib import Path
+
+    output_dir = Path(__file__).resolve().parents[4] / "outputs"
+    best_GA_individual_path = output_dir / "best_GA_individual.txt"
+
+    with best_GA_individual_path.open("r") as f:
+
+        best_GA_individual_text = f.read()
+
+    best_GA_individual = literal_eval(
+        best_GA_individual_text.split("| genes=", 1)[1].strip()
+    )
+
+    best_NN_individual_path = output_dir / "best_NN_individual.txt"
+    with best_NN_individual_path.open("r") as f:
+        best_NN_individual_text = f.read()
+
+
+    best_NN_individual = literal_eval(
+    best_NN_individual_text.split("| genes=", 1)[1].strip()
+    )
+
+    best_GA_fitness = bot.evaluate_gait(best_GA_individual)
+    best_NN_fitness = bot.evaluate_gait(best_NN_individual)
+
+    comparison_path = output_dir / "best_individuals.txt"
+    with comparison_path.open("w") as f:
+        f.write("Best GA individual\n")
+        f.write("==================\n")
+        f.write(f"Fitness: {best_GA_fitness:.6f}\n")
+        json.dump(best_GA_individual, f, indent=2)
+        f.write("\n\nBest NN individual\n")
+        f.write("==================\n")
+        f.write(f"Fitness: {best_NN_fitness:.6f}\n")
+        json.dump(best_NN_individual, f, indent=2)
+        f.write("\n")
+
+    print(f"Saved GA and NN individuals to {comparison_path}")
 
 if __name__ == "__main__":
     main()
