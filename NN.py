@@ -24,33 +24,38 @@ NN_settings = {
 np.random.seed(seed=0) # the random seed the NN simulation is run at
 
 # ---- Data ------------------------------------------------------------------
-# Take top 20% of final generation from GA
+# Take top 20%(can be a variable in settings e.g. NN_settings["GA_percentage"]) of final generation from GA
+# Normalise the joint angles to be on a comparable numerical scale. Normalise for each joint type
+# Currently angles are in different ranges so a higher range can have a larger impact on learning
+    # Find mean and standard deviation across all angles in the data set for each joint type. 3 means and 3 SD
+    # normalised x = (x - mean) / standard_deviation
+    # de-normalise predicted output using inverse function
 # Split each individual into input/output pairs using NN_settings["input_size"]
     # input: steps 1-4, output: step 5
     # input: steps 2-5, output: step 6
     # ...
     # input: steps 295-299, output: step 300
-# Normalise the joint angles to be on a comparable numerical scale. Normalise each joint type
-# Currently angles are in different ranges so a higher range can have a larger impact on learning
-    # Find mean and standard deviation across all angles in the data set for each joint type. 3 means and 3 SD
-    # normalised x = (x - mean) / standard_deviation
-    # de-normalise predicted output using inverse function
 # Split dataset into training, validation and test data
-def normalise():
-    pass
 
-def denormalise():
+def normalise(raw_data):
     pass
+    # return dataset, norm_dict
+
+def denormalise(prediction):
+    pass
+    # return denormalised_output
 
 def data():
     pass
+    # dataset, norm_dict = normalise(raw_data)
     # data = {
     #     "training_inputs" : train_inputs,
     #     "training_outputs" : train_outputs,
     #     "validation_inputs" : val_inputs,
     #     "validation_outputs" : val_outputs,
     #     "testing_inputs" : test_inputs,
-    #     "testing_outputs" : test_outputs
+    #     "testing_outputs" : test_outputs,
+    #     "norm_dict" : norm_dict
     # }
     # return data
 
@@ -224,9 +229,8 @@ def train(nn, data, epochs, batch_size):
 # print(f"From-scratch NN: val MAE = {mean_abs_error:.4f} rad ({math.degrees(mean_abs_error):.2f} deg), "
 #       f"train time {scratch_time:.1f}s")
 
-# ---- Save model + generate NN gait -----------------------------------------
-# Function to save the model and write it to a file
-# Have to separate generating NN gait
+# ---- Save model -----------------------------------------
+# Function to save the model parameters and values for reconstruction and write it to a file
 def save_model(nn, data):
     save_dict = {}
     # Save each set of weights and biases, labelled with the layer
@@ -234,39 +238,28 @@ def save_model(nn, data):
         save_dict["weight_" + i] = w
     for i, b in enumerate(nn.biases):
         save_dict["bias_" + i] = b
-    # Other values saved for model reconstruction
-    save_dict["n_layers"] = len(data["layer_sizes"])
-    save_dict["layer_sizes"] = data["layer_sizes"]
+    # Network layer values saved for model reconstruction
+    save_dict["n_layers"] = len(NN_settings["layer_sizes"])
+    save_dict["layer_sizes"] = NN_settings["layer_sizes"]
+    # Values for Normalisation of inputs and De-normalisation of outputs
     save_dict["joint_1_mean"] = data["norm_dict"]["joint_1_mean"]
     save_dict["joint_1_std"] = data["norm_dict"]["joint_1_std"]
-
+    save_dict["joint_2_mean"] = data["norm_dict"]["joint_2_mean"]
+    save_dict["joint_2_std"] = data["norm_dict"]["joint_2_std"]
+    save_dict["joint_3_mean"] = data["norm_dict"]["joint_3_mean"]
+    save_dict["joint_3_std"] = data["norm_dict"]["joint_3_std"]
+    # Save model to a file
     np.savez("spider_nn_model.npz", **save_dict)
 
-    cycles_best = round(best_g[cycle_idx])
-    gait_phi = np.zeros(n_vectors)
-    for k in range(n_vectors):
-        gait_phi[k] = (cycles_best * k / n_vectors) % 1.0
-    pred_norm = net.predict(phase_features(gait_phi))
-    nn_gait = denorm(pred_norm)
-    for k in range(n_vectors):
-        for j in range(24):
-            lo, hi = joint_bounds(j // 3, j % 3)
-            if nn_gait[k, j] < lo:
-                nn_gait[k, j] = lo
-            elif nn_gait[k, j] > hi:
-                nn_gait[k, j] = hi
-    with open("nn_gait.csv", "w", newline="") as f:
-        writer = csv.writer(f)
-        for row in nn_gait.tolist():
-            writer.writerow(row)
-    total_err = 0.0
-    count = 0
-    for k in range(n_vectors):
-        for j in range(24):
-            total_err = total_err + abs(nn_gait[k, j] - best_gait[k][j])
-            count = count + 1
-    gait_mae = total_err / count
-    print(f"NN gait vs GA gait over {n_vectors} vectors: MAE = {gait_mae:.4f} rad. Saved nn_gait.csv")
+
+# total_err = 0.0
+# count = 0
+# for k in range(n_vectors):
+#     for j in range(24):
+#         total_err = total_err + abs(nn_gait[k, j] - best_gait[k][j])
+#         count = count + 1
+# gait_mae = total_err / count
+# print(f"NN gait vs GA gait over {n_vectors} vectors: MAE = {gait_mae:.4f} rad. Saved nn_gait.csv")
 
 # ---- Comparison with PyTorch -------------------------------------------------
 ## Don't know what this is doing yet, put it in a function for now
@@ -368,22 +361,23 @@ def plots(train_hist, val_hist):
 
 
 def main():
-    nn = MLP(NN_settings["layer_size"])
-    data = data()
+    nn = MLP(NN_settings["layer_size"])     # Neural network object
+    data = data()                           # Data dictionary
 
     # Testing backpropagation function, can be toggled 
     if NN_settings["gradient"]:
         gradient_check(nn, data["training_inputs"][:16], data["training_outputs"][:16])
 
+    # Train model
     train_time, train_hist, val_hist = train(nn, data, NN_settings["epochs"], NN_settings["batch"])
     print(f"Training complete. Time taken:{train_time}") # Include MAE?
+
+    # Output trained parameters to text file in outputs folder
+    save_model(nn, data)
 
     # nn.test()
         # Test trained model using training data
         # Produce overfit/underfit graph in outputs folder, maybe in plots function
-
-    # save_model(nn)
-        # Output trained parameters to text file in outputs folder
 
     # nn.predict_gait()
         # Uses trained model to output a 300 step gait using first steps of best gait as input
