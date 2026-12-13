@@ -14,14 +14,15 @@ NN_settings = {
     "training_data_split" : 0.7,            # percentage of data split for training
     "valid_data_split" : 0.15,              # percentage of data split for validation
     "test_data_split" : 0.15,               # percentage of data split for testing
-    "gradient" : True,                      # check of numerical gradient according to the backpropagation
-    "compare_pytorch" : True,               # compare against PyTorch
-    "test" : True                           # comapre GA and NN fitnesses in simulation
+    "gradient" : True,                      # Toggle to check backpropagation gradients against numerical gradient
+    "pytorch" : True,                       # Toggle to compare against PyTorch trained NN
+    "test" : True,                          # comapre GA and NN fitnesses in simulation
+    "state" : 0                             # Seed used for generating random values, allows reporducable generation
 }
 
 # ========================= NEURAL NETWORK =========================
 
-np.random.seed(seed=0) # the random seed the NN simulation is run at
+np.random.seed(NN_settings["state"]) # the random seed the NN simulation is run at
 
 # ---- Data ------------------------------------------------------------------
 # Take top 20%(can be a variable in settings e.g. NN_settings["GA_percentage"]) of final generation from GA
@@ -63,8 +64,8 @@ def data():
 
 # ---- Network  -------------------------------------------------
 class MLP:
-    def __init__(self, layer_sizes, state=0):
-        rng = np.random.RandomState(state)
+    def __init__(self, layer_sizes):
+        rng = np.random.RandomState(NN_settings["state"])
 
         # stores 2D NumPy arrays for each layer
         self.weights = []
@@ -146,8 +147,8 @@ class MLP:
 
 # Check that backwards() function produces correct gradients by calculating them in a different way and comparing
 def gradient_check(net, X, Y, n_checks=8, h=1e-5):
-    acts = net.forward(X)
-    grads = net.backward(acts, Y)
+    activations = net.forward(X)
+    gradients = net.backward(activations, Y)
     params = net.W + net.b
     worst = 0.0
     rng = np.random.RandomState(1)
@@ -165,7 +166,7 @@ def gradient_check(net, X, Y, n_checks=8, h=1e-5):
         lm = net.loss(X, Y)
         params[k][idx] = old
         num = (lp - lm) / (2 * h)
-        ana = grads[k][idx]
+        ana = gradients[k][idx]
         bottom = abs(num) + abs(ana)
         if bottom < 1e-8:
             bottom = 1e-8
@@ -262,48 +263,52 @@ def save_model(nn, data):
 # print(f"NN gait vs GA gait over {n_vectors} vectors: MAE = {gait_mae:.4f} rad. Saved nn_gait.csv")
 
 # ---- Comparison with PyTorch -------------------------------------------------
-## Don't know what this is doing yet, put it in a function for now
-# I think it is a testing function? can be toggled in settings
-def compare_pytorch():
+# Testing function - Trains model with same data using PyTorch
+def compare_pytorch(data):
     torch_val_mae = None
     torch_hist = None
 
-    if nn_compare_pytorch:
-        try:
-            import torch
-            torch.manual_seed(state)
-            layers = []
-            prev = n_in
-            for h in nn_hidden:
-                layers.append(torch.nn.Linear(prev, h))
-                layers.append(torch.nn.Tanh())
-                prev = h
-            layers.append(torch.nn.Linear(prev, n_out))
-            tnet = torch.nn.Sequential(*layers)
-            opt = torch.optim.Adam(tnet.parameters(), lr=nn_learning)
-            xt = torch.tensor(x_tr, dtype=torch.float32)
-            yt = torch.tensor(yn_tr, dtype=torch.float32)
-            xv = torch.tensor(x_val, dtype=torch.float32)
-            yv = torch.tensor(yn_val, dtype=torch.float32)
-            torch_hist = []
-            t0 = time.time()
-            for epoch in range(nn_epochs):
-                perm = torch.randperm(len(xt))
-                for s in range(0, len(perm), nn_batch):
-                    bi = perm[s:s + nn_batch]
-                    opt.zero_grad()
-                    loss = torch.nn.functional.mse_loss(tnet(xt[bi]), yt[bi])
-                    loss.backward()
-                    opt.step()
-                with torch.no_grad():
-                    val_loss = torch.nn.functional.mse_loss(tnet(xv), yv)
-                    torch_hist.append(float(val_loss))
-            torch_time = time.time() - t0
+    try:
+        import torch
+        torch.manual_seed(NN_settings["state"])
+        # Create NN using PyTorch
+        layers = []
+        for layer in NN_settings["layer_sizes"]:
+            layers.append(torch.nn.Linear(layer, layer + 1))
+            layers.append(torch.nn.ReLU())
+        network = torch.nn.Sequential(*layers)
+        # Optimisation method
+        optimisation = torch.optim.Adam(network.parameters(), lr=NN_settings["learning_rate"])
+        # Training and validation data in PyTorch usable format
+        xt = torch.tensor(data["training_inputs"], dtype=torch.float32)
+        yt = torch.tensor(data["training_outputs"], dtype=torch.float32)
+        xv = torch.tensor(data["validation_inputs"], dtype=torch.float32)
+        yv = torch.tensor(data["validation_outputs"], dtype=torch.float32)
+        torch_hist = []
+        t0 = time.time()    # Record time at start of training
+        # Train using same number of epochs as other model
+        for epoch in range(NN_settings["epochs"]):
+            order = torch.randperm(len(xt))
+            batch_size = NN_settings["batch"]
+            # Run training in batches
+            for s in range(0, len(order), batch_size):
+                batch_i = order[s:s + batch_size]
+                optimisation.zero_grad()
+                loss = torch.nn.functional.mse_loss(network(xt[batch_i]), yt[batch_i])
+                loss.backward()
+                optimisation.step()
+            # Loss of network in current epoch for the validation data
             with torch.no_grad():
-                torch_pred = denorm(tnet(xv).numpy())
-            torch_val_mae = float(np.mean(np.abs(torch_pred - y_val)))
-        except ImportError:
-            print("PyTorch not installed in Webots' Python - skipping library comparison")
+                val_loss = torch.nn.functional.mse_loss(network(xv), yv)
+                torch_hist.append(float(val_loss))
+        torch_time = time.time() - t0   # Time it took to train the model
+        with torch.no_grad():
+            torch_pred = denorm(network(xv).numpy())
+        torch_val_mae = float(np.mean(np.abs(torch_pred - data["validation_outputs"])))
+
+        return torch_time, torch_val_mae
+    except ImportError:
+        print("PyTorch not installed in Webots' Python - skipping library comparison")
 
 # ---- Plots ---------------------------------------------------------------------
 # Define the function; nn, data, torch_hist, and output_dir have defaults so minimal arguments still work
@@ -429,9 +434,12 @@ def main():
     nn = MLP(NN_settings["layer_sizes"])     # Neural network object
     data = data()                           # Data dictionary
 
-    # Testing backpropagation function, can be toggled 
+    # Testing functions, can be toggled in NN_settings
     if NN_settings["gradient"]:
         gradient_check(nn, data["training_inputs"][:16], data["training_outputs"][:16])
+    if NN_settings["pytorch"]:
+        train_time, val_mae = compare_pytorch(data)
+        print(f"Time to train using PyTorch: {train_time}. Validation data MAE: {val_mae}")
 
     # Train model
     train_time, train_hist, val_hist = train(nn, data, NN_settings["epochs"], NN_settings["batch"])
