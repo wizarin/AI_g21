@@ -306,49 +306,114 @@ def compare_pytorch():
             print("PyTorch not installed in Webots' Python - skipping library comparison")
 
 # ---- Plots ---------------------------------------------------------------------
-def plots(train_hist, val_hist):
+# Define the function; nn, data, torch_hist, and output_dir have defaults so minimal arguments still work
+def plots(train_hist, val_hist, nn=None, data=None, torch_hist=None, output_dir="outputs"):
     try:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
 
-        plt.figure()
-        plt.semilogy(train_hist, label="train (scratch)")
-        plt.semilogy(val_hist, label="validation (scratch)")
+        os.makedirs(output_dir, exist_ok=True)
+
+        leg_order = ["L1", "L2", "L3", "L4", "R4", "R3", "R2", "R1"]
+        joints = ["hip_joint", "thigh_joint", "knee_joint"]
+
+        # Create x-axis values starting at epoch 1 up to the total number of recorded epochs
+        epochs_axis = range(1, len(train_hist) + 1)
+        # Open a new figure with width 8 inches and height 5 inches
+        plt.figure(figsize=(8, 5))
+        # Plot training MSE over epochs on a logarithmic y-axis
+        plt.semilogy(epochs_axis, train_hist, label="Training Loss (MSE)")
+        # Plot validation MSE over epochs on the same log-scaled y-axis to compare generalisation
+        plt.semilogy(epochs_axis, val_hist, label="Validation Loss (MSE)")
+
+        # Only plot PyTorch validation history if it was provided and non-empty
         if torch_hist:
-            plt.semilogy(torch_hist, "--", label="validation (PyTorch)")
+            # Plot PyTorch validation loss as a dashed line for comparison
+            plt.semilogy(range(1, len(torch_hist) + 1), torch_hist, "--", label="Validation Loss (PyTorch)")
+
+        # Check that validation history has at least one value before finding its minimum
+        if len(val_hist) > 0:
+            # Find the index of lowest validation loss and add 1 since epochs are 1-indexed
+            best_epoch = int(np.argmin(val_hist)) + 1
+            # Get the lowest validation loss value itself
+            best_val = min(val_hist)
+            # Draw a vertical dotted grey line at the epoch with minimum validation loss
+            plt.axvline(best_epoch, color="grey", linestyle=":", linewidth=1)
+            # Plot a marker dot at (best_epoch, best_val) above other plot elements (zorder=5)
+            plt.scatter([best_epoch], [best_val], zorder=5, label=f"Min Val Loss (ep {best_epoch})")
+
+        # Label the horizontal axis
         plt.xlabel("Epoch")
-        plt.ylabel("MSE (standardised)")
-        plt.grid(True, which="both")
+        # Label the vertical axis, noting the log scale
+        plt.ylabel("MSE Loss (log scale)")
+        # Set the main title of the overfitting/underfitting chart
+        plt.title("Overfitting / Underfitting Check: Train vs. Validation Loss")
+        # Turn on major and minor grid lines with dashed styling and semi-transparency
+        plt.grid(True, which="both", linestyle="--", alpha=0.5)
+        # Display the legend box on the figure
         plt.legend()
-        plt.title("NN training progress")
-        plt.savefig("nn_loss.png", dpi=150)
+        # Adjust spacing automatically so labels and titles aren't clipped
+        plt.tight_layout()
+        # Save the figure inside output_dir at 150 DPI
+        print(os.path.abspath("outputs"))
+        plt.savefig(os.path.join(output_dir, "nn_overfit_underfit.png"), dpi=150)
+        # Close the figure to free memory
         plt.close()
 
-        sort_idx = np.argsort(phis[:n_val])
-        val_phis_sorted = phis[:n_val][sort_idx]
-        pred_val = denorm(net.predict(x_val))
+        # Only build the prediction subplots if both the network and dataset dictionary are supplied
+        if nn is not None and data is not None:
+            # Extract validation input features from the data dictionary
+            x_val = data["validation_inputs"]
+            # Extract validation target joint angles from the data dictionary
+            y_val = data["validation_outputs"]
+            # Run validation inputs through the NN and denormalise back to radians
+            pred_val = denormalise(nn.predict(x_val))
 
-        fig, axs = plt.subplots(2, 2, figsize=(9, 6))
-        axes = axs.flatten()
-        joints_to_plot = [1, 7, 13, 22]    
+            # Cap plotted validation samples at 200 so the chart stays readable
+            n_samples = min(len(y_val), 200)
+            # Create sample indices 0, 1, ..., n_samples - 1 for the x-axis
+            sample_idx = np.arange(n_samples)
 
-        for k in range(4):
-            ax = axes[k]
-            j = joints_to_plot[k]
-            ax.plot(val_phis_sorted, y_val[sort_idx, j], "o", ms=3, label="target (GA)")
-            ax.plot(val_phis_sorted, pred_val[sort_idx, j], "-", label="NN")
-            ax.set_title(f"{leg_order[j // 3]} {joints[j % 3]}")
-            ax.set_xlabel("stride phase")
-            ax.set_ylabel("angle (rad)")
+            # Create a 2x2 grid of subplots with figure size 9x6 inches
+            fig, axs = plt.subplots(2, 2, figsize=(9, 6))
+            # Flatten the 2x2 array of axes into a 1D list of 4 subplots for easy indexing
+            axes = axs.flatten()
+            # Pick four joint column indices (0..23) to inspect across validation samples
+            joints_to_plot = [1, 7, 13, 22]
 
-        axs[0, 0].legend()
-        fig.tight_layout()
-        fig.savefig("nn_predictions.png", dpi=150)
-        plt.close(fig)
-        print("Saved nn_loss.png and nn_predictions.png")
+            # Loop over the 4 subplots
+            for k in range(4):
+                # Select the k-th subplot axis
+                ax = axes[k]
+                # Select the j-th joint column index
+                j = joints_to_plot[k]
+                # Plot ground-truth target angles as small circle markers
+                ax.plot(sample_idx, y_val[:n_samples, j], "o", ms=3, label="Target")
+                # Plot NN predicted angles as a solid line
+                ax.plot(sample_idx, pred_val[:n_samples, j], "-", label="NN Prediction")
+                # Name the subplot using the leg (j // 3) and joint type (j % 3)
+                ax.set_title(f"{leg_order[j // 3]} {joints[j % 3]}")
+                # Label the subplot x-axis
+                ax.set_xlabel("Validation Sample Index")
+                # Label the subplot y-axis in radians
+                ax.set_ylabel("Angle (rad)")
+
+            # Add a legend to the top-left subplot
+            axs[0, 0].legend()
+            # Adjust subplot padding so titles and axis labels don't overlap
+            fig.tight_layout()
+            # Save the predictions grid inside output_dir at 150 DPI
+            fig.savefig(os.path.join(output_dir, "nn_predictions.png"), dpi=150)
+            # Close the multi-panel figure to free memory
+            plt.close(fig)
+
+        # Confirm where the generated plot files were written
+        print(f"Saved plots to '{output_dir}/'")
+    # Handle the case where matplotlib is not installed
     except ImportError:
-        print("matplotlib not available - plot the lists train_hist / val_hist separately")
+        # Inform the user that plotting was skipped
+        print("matplotlib not available - plot train_hist / val_hist separately")
 
 
 # ---- Compare in simulation ---------------------------------------------------
@@ -361,7 +426,7 @@ def plots(train_hist, val_hist):
 
 
 def main():
-    nn = MLP(NN_settings["layer_size"])     # Neural network object
+    nn = MLP(NN_settings["layer_sizes"])     # Neural network object
     data = data()                           # Data dictionary
 
     # Testing backpropagation function, can be toggled 
@@ -385,3 +450,8 @@ def main():
 
     plots(train_hist, val_hist)
         # Output plots to outputs folder
+
+if __name__ == "__main__":
+    train_hist = [1.0, 0.7, 0.5, 0.4, 0.3, 0.25, 0.2, 0.18, 0.15, 0.14, 0.12, 0.1]
+    val_hist = [1.2, 0.8, 0.6, 0.5, 0.45, 0.48, 0.52, 0.55, 0.6, 0.65, 0.7, 0.75]
+    plots(train_hist, val_hist)
