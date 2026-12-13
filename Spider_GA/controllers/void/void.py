@@ -353,11 +353,12 @@ def run_ga(bot):
 # and the fitness plot to files.                                    #
 
 def save_logs(gen_logs):
-    # Writes three text logs (best, average, and every individual per generation) to the outputs folder #
+    # Writes four text logs (best, average, and every individual per generation and final generation fitness) to the outputs folder #
     run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")            # timestamp so each run saves to its own files
     pop_log_filename = f"ga_populations_{run_timestamp}.txt"            # filename for the log of every individual
     best_pop_log_filename = f"best_ga_populations_{run_timestamp}.txt"  # filename for the log of each generation's best
     avg_pop_log_filename = f"avg_ga_populations_{run_timestamp}.txt"    # filename for the log of each generation's average
+    final_pop_log_filename = f"final_ga_population_{run_timestamp}.txt" # filename for the log of the final generation fitness
 
     os.makedirs("outputs", exist_ok=True)                               # creates the outputs folder if it doesn't exist
 
@@ -392,6 +393,18 @@ def save_logs(gen_logs):
             for idx, (ind_fit, ind_genes) in enumerate(entry["individuals"]):   # goes through each individual with its index
                 f.write(f"Individual {idx}: fitness={ind_fit:.6f} | genes={ind_genes}\n")   # writes its fitness and genes
     print(f"Saved population log to {pop_log_path}")
+
+    # Write final generation to a file
+    final_pop_log_path = os.path.join("outputs", final_pop_log_filename)
+    with open(final_pop_log_path, "w") as f:
+        f.write("\n========================================\n")
+        f.write("INDIVIDUALS OF FINAL POPULATION\n")
+        f.write("========================================\n")
+        final_entry = gen_logs[-1]
+        f.write(f"\n--- Generation {final_entry['gen']} ---\n")
+        for idx, (ind_fit, ind_genes) in enumerate(final_entry["individuals"]):
+            f.write(f"Individual {idx}: fitness={ind_fit:.6f} | genes={ind_genes}\n")
+    print(f"Saved final population log to {final_pop_log_path}")
 
 
 def save_best(best_individual, best_fitness):
@@ -456,7 +469,6 @@ def main():
     save_best(best_individual, best_fitness)                            # saves the best gait
     save_history(history)                                               # saves the fitness history
     plot_history(history)                                               # saves the fitness plot
-
 
 if __name__ == "__main__":
     main()
