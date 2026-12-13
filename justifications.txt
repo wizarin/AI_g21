@@ -1,35 +1,30 @@
+### Run size
+Our GA has a population of 100 and number of generations of 100. We chose these values because it gives us a great level of diversity of individuals and gives the GA loads of generations to allow it ample opportunity to evolve and improve. 
+The stopping condition for the GA is when it reaches the 100th generation. We decided this so the GA could continue improve the fitness. 
+
+
 ### Chromosome encoding 
-We have decided to represent our chromosome as a 300 by 24 vector. Each individual is an ordered sequence of 300 poses made up of 24 joint angles, which correspond to the hip, thigh and knee of each of the spider's eight legs.
-These 300 poses represent the full gait of the spider. We decided to structure the chromosome like this 
-
-****as we felt this would be the best way to see how the spider's gait is evolving.*****
-
-We restricted the spider's range of movement in it's thigh and knee joints because after running it many times without it being restricted we realised that much of the time the legs were flailing around in the air and were not near the ground meaning the spider wasn't moving too far.
-
+We have decided to represent our chromosome as a 300 by 24 matrix oj joint angles. Each individual is an ordered sequence of 300 poses made up of 24 joint angles, which correspond to the hip, thigh and knee of each of the spider's eight legs.
+These 300 poses represent the full gait of the spider. We decided to structure the chromosome like this as we wanted to evolve the full gait as we could run it directly in Webots and see how the spider was moving.
+We initiated the starting thigh and knee angles of the initial population to be within a narrower range than it could normally. This was to ensure that its starting pose wouldn't have its legs up in the air. We tried running it many times without it being restricted we realised that much of the time the legs were flailing around in the air and were not near the ground meaning the spider wasn't moving too far.
 
 
 ### Fitness function
-Out fitness function is calculated from the height of the spider, the forward movement and the sideways drift. The forward movement is the most heavily weighted as we believe that it is the most important factor. The next most important factor is the sideways drift which we negatively apply. This is because we realised that the sideways movement of the spider was affacting how far it was moving forward so we added it to help keep it in a straight line. The final and least weighted part of the fitness is the height of the spider. We consider the height, because before we considered it the spider would just drag itself along the floor. By factoring height into the equation we made it look more like how a spider moves and also encourage it to move further. We gave it the lowest weight, because while it is important we didn't want to prioritise it standing over it actually walking and moving forward.
+Our fitness function is calculated from the height of the spider, the forward movement and the sideways drift. The forward movement is the most heavily weighted (weight of 10) as we believe that it is the most important factor. It is calculated as the displacement from the start on the x-axis. The next most important factor is the sideways drift (weight of 5) which we negatively apply. This is the displacement sideways on the y-axis. This is because we realised that the sideways movement of the spider was affecting how far it was moving forward so we added it to help keep it in a straight line. The final and least weighted part of the fitness is the height (weight of 1) of the spider, calculated from the spider's average height. We consider the height, because before we considered it the spider would just drag itself along the floor. By factoring height into the equation we made it look more like how a spider moves and also encourage it to move further. We gave it the lowest weight, because while it is important we didn't want to prioritise it standing over it actually walking and moving forward.
 
 
-*******Mention survival rate? It is apart of the fitness equation by the weight is 0*******
+### Elitism
+In order to preserve the very best of our populations we employed elitism. Before the selection phase we preserve the three best individuals of that population ensuring that they continue into the next generation and the best gaits so far are not lost. We played around with different number of elites (0, 1, 2, 3, 4), but 3 elites gave us the best outcomes.
+
 
 ### Selection
-For our selection process, we decided to use tournament rather than roulette wheel. We came to this decision because we wanted to give the more fit individuals a higher chance of being selected. 
+For our selection process, we decided to use tournament rather than roulette wheel. We came to this decision because we wanted to give the more fit individuals a higher chance of being selected as tournament will select the individual with the highest fitness from each tournament. 
 
 *****We settled on a tournament size of 4 because this gives us *****
 
 
-### Run size
-
-Our GA has a population of 100 and number of generations of 100. We chose these values because it gives us a great level of diversity of individuals and gives the GA loads of generations to allow it amply oportunity to evolve and improve. 
-
-******Early stopping?********
-
 ### Crossover and mutation
-For the crossover, we went with an 80% that an individual can undergo crossover. This is compounded with each leg subjected to a separate 80% probability of swapping the joints in that leg.  
-The probability that a joint is mutated is 1%. We chose 1% because we didn't want introduce too much mutation as a too high mutation rate would destroy much of the work done by the selection and crossover, but a low mutation rate like 1% makes sure that it doesn't stagnate. Originally we had it so that as the GA progresses through further generations the ammount of which joints are mutated gradually decreases. This was to ensure that good gaits were not lost through too big of a mutation. We tried it with and without a decreasing mutation ammount, but found that the runs without it performed much better.
+For crossover, each individual has an 80% chance to undergo crossover. During crossover, there is an 80% probability of swapping a leg's thigh, knee and hip joints at a specific pose. 
 
+The probability that a joint is mutated is 1%. We chose 1% because we didn't want introduce too much mutation as a too high mutation rate would destroy much of the work done by the selection and crossover, but a low mutation rate like 1% makes sure that it doesn't stagnate. Originally we had it so that as the GA progresses through further generations the size of the changes by which joints are mutated gradually decreases. This was to ensure that good gaits were not lost through too big of a mutation. We tried it with and without a decreasing mutation ammount, but found that the runs without it performed much better.
 
-### Elitism
-In order to preserve the very best of our populations we employed elitism. Before the selection phase we preserve the three best individuals of that population ensuring that they continue into the next generation. We played around with different number of elites (0, 1, 2, 3, 4), but 3 elites gave us the best outcomes.

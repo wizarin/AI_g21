@@ -10,13 +10,13 @@ from controller import Supervisor
 # Everything that might need tuning is in this dictionary.          #
 
 GA_settings = {
-    "pop_size": 10,                                                    # population size
+    "pop_size": 100,                                                    # population size
     "joint_limits": {
         "hip_joint": (-157, 157),                                       # the lower and upper limits for the spider's hip joint
         "thigh_joint": (-157, 157),                                     # the lower and upper limits for the spider's thigh joint
         "knee_joint": (-200, 100)                                       # the lower and upper limits for the spider's knee joint
     },
-    "generations": 10,                                                 # the maximum number of generations
+    "generations": 100,                                                 # the maximum number of generations
     "tournament_size": 4,                                               # the number of individuals in a tournament
     "crossover_rate": 0.8,                                              # the probability that the crossover occurs
     "mutation_rate": 0.01,                                              # the probability a gene will mutate
@@ -457,7 +457,6 @@ def main():
     save_history(history)                                               # saves the fitness history
     plot_history(history)                                               # saves the fitness plot
 
-if __name__ == "__main__":
-    main()
+
 if __name__ == "__main__":
     main()
