@@ -36,8 +36,23 @@ np.random.seed(seed=0) # the random seed the NN simulation is run at
     # normalised x = (x - mean) / standard_deviation
     # de-normalise predicted output using inverse function
 # Split dataset into training, validation and test data
+def normalise():
+    pass
+
+def denormalise():
+    pass
+
 def data():
     pass
+    # data = {
+    #     "training_inputs" : train_inputs,
+    #     "training_outputs" : train_outputs,
+    #     "validation_inputs" : val_inputs,
+    #     "validation_outputs" : val_outputs,
+    #     "testing_inputs" : test_inputs,
+    #     "testing_outputs" : test_outputs
+    # }
+    # return data
 
 # Function to de-normalise a 1x24 vector (a prediction)
 
@@ -153,35 +168,35 @@ def gradient_check(net, X, Y, n_checks=8, h=1e-5):
         if err > worst:
             worst = err
 
-    return worst
-
-net = MLP(NN_settings["layer_size"])
-
-if NN_settings["gradient"]:
-    err = gradient_check(net, x_tr[:16], yn_tr[:16])
-    if err < 1e-4:
+    if worst < 1e-4:
         label = "OK"
     else:
         label = "CHECK BACKPROP"
-    print(f"Gradient check: max relative error = {err:.2e} "
+    print(f"Gradient check: max relative error = {worst:.2e} "
           f"({label})")
 
+
 # ---- Training ---------------------------------------------------------------
-# Function to train network train(epochs, batch_size)
-def train(data, epochs, batch_size):
+# Function to train a model
+def train(nn, data, epochs, batch_size):
     train_hist = []
     val_hist = []
-    t0 = time.time()
+    t0 = time.time()        # Record start time of training
 
     for epoch in range(1, epochs + 1):
-        order = np.random.permutation(len(data["training_inputs"]))
+        order = np.random.permutation(len(data["training_inputs"]))                     # Random permutation of indexes for the training data
         for s in range(0, len(order), batch_size):
-            bi = order[s:s + batch_size]
-            activations = net.forward(data["training_inputs"][bi])
-            grads = net.backward(activations, data["training_outputs"][bi])
-            net.adam_step(grads, NN_settings["learning_rate"])
-        train_hist.append(net.loss(data["training_inputs"], data["training_outputs"]))
-        val_hist.append(net.loss(data["validation_inputs"], data["validation_outputs"]))
+            batch_i = order[s:s + batch_size]                                           # List of indexes selected for the current batch
+            # Calculate the activation history at every layer for each input in batch
+            activations = nn.forward(data["training_inputs"][batch_i])
+            # Calculate gradients of weights and biases for activations at each layer
+            gradients = nn.backward(activations, data["training_outputs"][batch_i])
+            # Update weights and biases using Adam optimisation
+            nn.adam_step(gradients, NN_settings["learning_rate"])
+        # Keep a history of loss from training and validation data for every epoch, used to plot over/underfitting
+        train_hist.append(nn.loss(data["training_inputs"], data["training_outputs"]))
+        val_hist.append(nn.loss(data["validation_inputs"], data["validation_outputs"]))
+        # Print every x epoch
         print_every = max(1, epochs // 10)
         if epoch % print_every == 0 or epoch == 1:
             print(
@@ -189,7 +204,7 @@ def train(data, epochs, batch_size):
                 f"train MSE={train_hist[-1]:.5f}  "
                 f"val MSE={val_hist[-1]:.5f}"
                 )
-    scratch_time = time.time() - t0
+    scratch_time = time.time() - t0         # Time it took to train the model
     return scratch_time, train_hist, val_hist
 
 ## Denorm function should be defined next to normalisation function
@@ -211,134 +226,140 @@ def train(data, epochs, batch_size):
 
 # ---- Save model + generate NN gait -----------------------------------------
 # Function to save the model and write it to a file
-save_dict = {}
-count = 0
-for w in net.weights:
-    save_dict["arr_" + str(count)] = w
-    count = count + 1
-for b in net.biases:
-    save_dict["arr_" + str(count)] = b
-    count = count + 1
-save_dict["y_mean"] = y_mean
-save_dict["y_std"] = y_std
-save_dict["hidden"] = np.array(nn_hidden)
-save_dict["n_layers"] = len(net.weights)
-np.savez("spider_nn_model.npz", **save_dict)
-cycles_best = round(best_g[cycle_idx])
-gait_phi = np.zeros(n_vectors)
-for k in range(n_vectors):
-    gait_phi[k] = (cycles_best * k / n_vectors) % 1.0
-pred_norm = net.predict(phase_features(gait_phi))
-nn_gait = denorm(pred_norm)
-for k in range(n_vectors):
-    for j in range(24):
-        lo, hi = joint_bounds(j // 3, j % 3)
-        if nn_gait[k, j] < lo:
-            nn_gait[k, j] = lo
-        elif nn_gait[k, j] > hi:
-            nn_gait[k, j] = hi
-with open("nn_gait.csv", "w", newline="") as f:
-    writer = csv.writer(f)
-    for row in nn_gait.tolist():
-        writer.writerow(row)
-total_err = 0.0
-count = 0
-for k in range(n_vectors):
-    for j in range(24):
-        total_err = total_err + abs(nn_gait[k, j] - best_gait[k][j])
+# Have to separate generating NN gait
+def save_model(nn, data):
+    save_dict = {}
+    count = 0
+    for w in net.weights:
+        save_dict["arr_" + str(count)] = w
         count = count + 1
-gait_mae = total_err / count
-print(f"NN gait vs GA gait over {n_vectors} vectors: MAE = {gait_mae:.4f} rad. Saved nn_gait.csv")
+    for b in net.biases:
+        save_dict["arr_" + str(count)] = b
+        count = count + 1
+    save_dict["y_mean"] = y_mean
+    save_dict["y_std"] = y_std
+    save_dict["hidden"] = np.array(nn_hidden)
+    save_dict["n_layers"] = len(net.weights)
+    np.savez("spider_nn_model.npz", **save_dict)
+    cycles_best = round(best_g[cycle_idx])
+    gait_phi = np.zeros(n_vectors)
+    for k in range(n_vectors):
+        gait_phi[k] = (cycles_best * k / n_vectors) % 1.0
+    pred_norm = net.predict(phase_features(gait_phi))
+    nn_gait = denorm(pred_norm)
+    for k in range(n_vectors):
+        for j in range(24):
+            lo, hi = joint_bounds(j // 3, j % 3)
+            if nn_gait[k, j] < lo:
+                nn_gait[k, j] = lo
+            elif nn_gait[k, j] > hi:
+                nn_gait[k, j] = hi
+    with open("nn_gait.csv", "w", newline="") as f:
+        writer = csv.writer(f)
+        for row in nn_gait.tolist():
+            writer.writerow(row)
+    total_err = 0.0
+    count = 0
+    for k in range(n_vectors):
+        for j in range(24):
+            total_err = total_err + abs(nn_gait[k, j] - best_gait[k][j])
+            count = count + 1
+    gait_mae = total_err / count
+    print(f"NN gait vs GA gait over {n_vectors} vectors: MAE = {gait_mae:.4f} rad. Saved nn_gait.csv")
 
 # ---- Comparison with PyTorch -------------------------------------------------
-torch_val_mae = None
-torch_hist = None
+## Don't know what this is doing yet, put it in a function for now
+# I think it is a testing function? can be toggled in settings
+def compare_pytorch():
+    torch_val_mae = None
+    torch_hist = None
 
-if nn_compare_pytorch:
-    try:
-        import torch
-        torch.manual_seed(state)
-        layers = []
-        prev = n_in
-        for h in nn_hidden:
-            layers.append(torch.nn.Linear(prev, h))
-            layers.append(torch.nn.Tanh())
-            prev = h
-        layers.append(torch.nn.Linear(prev, n_out))
-        tnet = torch.nn.Sequential(*layers)
-        opt = torch.optim.Adam(tnet.parameters(), lr=nn_learning)
-        xt = torch.tensor(x_tr, dtype=torch.float32)
-        yt = torch.tensor(yn_tr, dtype=torch.float32)
-        xv = torch.tensor(x_val, dtype=torch.float32)
-        yv = torch.tensor(yn_val, dtype=torch.float32)
-        torch_hist = []
-        t0 = time.time()
-        for epoch in range(nn_epochs):
-            perm = torch.randperm(len(xt))
-            for s in range(0, len(perm), nn_batch):
-                bi = perm[s:s + nn_batch]
-                opt.zero_grad()
-                loss = torch.nn.functional.mse_loss(tnet(xt[bi]), yt[bi])
-                loss.backward()
-                opt.step()
+    if nn_compare_pytorch:
+        try:
+            import torch
+            torch.manual_seed(state)
+            layers = []
+            prev = n_in
+            for h in nn_hidden:
+                layers.append(torch.nn.Linear(prev, h))
+                layers.append(torch.nn.Tanh())
+                prev = h
+            layers.append(torch.nn.Linear(prev, n_out))
+            tnet = torch.nn.Sequential(*layers)
+            opt = torch.optim.Adam(tnet.parameters(), lr=nn_learning)
+            xt = torch.tensor(x_tr, dtype=torch.float32)
+            yt = torch.tensor(yn_tr, dtype=torch.float32)
+            xv = torch.tensor(x_val, dtype=torch.float32)
+            yv = torch.tensor(yn_val, dtype=torch.float32)
+            torch_hist = []
+            t0 = time.time()
+            for epoch in range(nn_epochs):
+                perm = torch.randperm(len(xt))
+                for s in range(0, len(perm), nn_batch):
+                    bi = perm[s:s + nn_batch]
+                    opt.zero_grad()
+                    loss = torch.nn.functional.mse_loss(tnet(xt[bi]), yt[bi])
+                    loss.backward()
+                    opt.step()
+                with torch.no_grad():
+                    val_loss = torch.nn.functional.mse_loss(tnet(xv), yv)
+                    torch_hist.append(float(val_loss))
+            torch_time = time.time() - t0
             with torch.no_grad():
-                val_loss = torch.nn.functional.mse_loss(tnet(xv), yv)
-                torch_hist.append(float(val_loss))
-        torch_time = time.time() - t0
-        with torch.no_grad():
-            torch_pred = denorm(tnet(xv).numpy())
-        torch_val_mae = float(np.mean(np.abs(torch_pred - y_val)))
-    except ImportError:
-        print("PyTorch not installed in Webots' Python - skipping library comparison")
+                torch_pred = denorm(tnet(xv).numpy())
+            torch_val_mae = float(np.mean(np.abs(torch_pred - y_val)))
+        except ImportError:
+            print("PyTorch not installed in Webots' Python - skipping library comparison")
 
 # ---- Plots ---------------------------------------------------------------------
-try:
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+def plots(train_hist, val_hist):
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
 
-    plt.figure()
-    plt.semilogy(train_hist, label="train (scratch)")
-    plt.semilogy(val_hist, label="validation (scratch)")
-    if torch_hist:
-        plt.semilogy(torch_hist, "--", label="validation (PyTorch)")
-    plt.xlabel("Epoch")
-    plt.ylabel("MSE (standardised)")
-    plt.grid(True, which="both")
-    plt.legend()
-    plt.title("NN training progress")
-    plt.savefig("nn_loss.png", dpi=150)
-    plt.close()
+        plt.figure()
+        plt.semilogy(train_hist, label="train (scratch)")
+        plt.semilogy(val_hist, label="validation (scratch)")
+        if torch_hist:
+            plt.semilogy(torch_hist, "--", label="validation (PyTorch)")
+        plt.xlabel("Epoch")
+        plt.ylabel("MSE (standardised)")
+        plt.grid(True, which="both")
+        plt.legend()
+        plt.title("NN training progress")
+        plt.savefig("nn_loss.png", dpi=150)
+        plt.close()
 
-    sort_idx = np.argsort(phis[:n_val])
-    val_phis_sorted = phis[:n_val][sort_idx]
-    pred_val = denorm(net.predict(x_val))
+        sort_idx = np.argsort(phis[:n_val])
+        val_phis_sorted = phis[:n_val][sort_idx]
+        pred_val = denorm(net.predict(x_val))
 
-    fig, axs = plt.subplots(2, 2, figsize=(9, 6))
-    axes = axs.flatten()
-    joints_to_plot = [1, 7, 13, 22]    
+        fig, axs = plt.subplots(2, 2, figsize=(9, 6))
+        axes = axs.flatten()
+        joints_to_plot = [1, 7, 13, 22]    
 
-    for k in range(4):
-        ax = axes[k]
-        j = joints_to_plot[k]
-        ax.plot(val_phis_sorted, y_val[sort_idx, j], "o", ms=3, label="target (GA)")
-        ax.plot(val_phis_sorted, pred_val[sort_idx, j], "-", label="NN")
-        ax.set_title(f"{leg_order[j // 3]} {joints[j % 3]}")
-        ax.set_xlabel("stride phase")
-        ax.set_ylabel("angle (rad)")
+        for k in range(4):
+            ax = axes[k]
+            j = joints_to_plot[k]
+            ax.plot(val_phis_sorted, y_val[sort_idx, j], "o", ms=3, label="target (GA)")
+            ax.plot(val_phis_sorted, pred_val[sort_idx, j], "-", label="NN")
+            ax.set_title(f"{leg_order[j // 3]} {joints[j % 3]}")
+            ax.set_xlabel("stride phase")
+            ax.set_ylabel("angle (rad)")
 
-    axs[0, 0].legend()
-    fig.tight_layout()
-    fig.savefig("nn_predictions.png", dpi=150)
-    plt.close(fig)
-    print("Saved nn_loss.png and nn_predictions.png")
-except ImportError:
-    print("matplotlib not available - plot the lists train_hist / val_hist separately")
+        axs[0, 0].legend()
+        fig.tight_layout()
+        fig.savefig("nn_predictions.png", dpi=150)
+        plt.close(fig)
+        print("Saved nn_loss.png and nn_predictions.png")
+    except ImportError:
+        print("matplotlib not available - plot the lists train_hist / val_hist separately")
 
-print()
 
 # ---- Compare in simulation ---------------------------------------------------
 ## Needs to be in seperate py file or we combine GA and NN files
+## Remove "test" setting when code is moved
 # if nn_test:
 #     print("\nSimulation test (same fitness function):")
 #     print(f"  GA gait : fitness = {evaluate_gait(best_gait):.3f}")
@@ -349,12 +370,16 @@ def main():
     nn = MLP(NN_settings["layer_size"])
     data = data()
 
-    train_time, train_hist, val_hist = nn.train(data, NN_settings["epochs"], NN_settings["batch"])
+    # Testing backpropagation function, can be toggled 
+    if NN_settings["gradient"]:
+        gradient_check(nn, data["training_inputs"][:16], data["training_outputs"][:16])
+
+    train_time, train_hist, val_hist = train(nn, data, NN_settings["epochs"], NN_settings["batch"])
     print(f"Training complete. Time taken:{train_time}") # Include MAE?
 
     # nn.test()
         # Test trained model using training data
-        # Produce overfit/underfit graph in outputs folder
+        # Produce overfit/underfit graph in outputs folder, maybe in plots function
 
     # save_model(nn)
         # Output trained parameters to text file in outputs folder
@@ -363,8 +388,5 @@ def main():
         # Uses trained model to output a 300 step gait using first steps of best gait as input
         # Use prediction as part of input for next prediction
 
-    # save_model(nn)
-        # Output to text file in outputs folder
-
-    # plots(train_hist, val_hist)
+    plots(train_hist, val_hist)
         # Output plots to outputs folder
