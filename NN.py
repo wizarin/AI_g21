@@ -1,23 +1,24 @@
-import csv
 import numpy as np
-from datetime import time, datetime
+from datetime import datetime
+import time
 import os
 from pathlib import Path
 import ast
 
 # ========================= NN SETTINGS (all tunable) =========================
+input_size = 8     # number of vectors used as the input, defined outside the dictionary so it can be used to calculate the neurons in input layer
 NN_settings = {
-    "layer_sizes" : [96, 128, 64, 24],      # number of neurons in each layer
+    "layer_sizes" : [(input_size * 24), 128, 64, 24],      # number of neurons in each layer
     "learning_rate" : 0.005,                # Adam optimised learning rate
     "epochs" : 1000,                        # number of epochs
     "batch" : 32,                           # number of samples per training batch
-    "input_size" : 4,                       # number of vectors used as the input
+    "input_size" : input_size,              # number of vectors used as the input
+    "ga_percentage" : 20,                   # percentage of individuals to use from GA dataset
     "training_data_split" : 0.7,            # percentage of data split for training
     "valid_data_split" : 0.15,              # percentage of data split for validation
     "test_data_split" : 0.15,               # percentage of data split for testing
-    "gradient" : True,                      # Toggle to check backpropagation gradients against numerical gradient
-    "pytorch" : True,                       # Toggle to compare against PyTorch trained NN
-    "test" : True,                          # comapre GA and NN fitnesses in simulation
+    "gradient" : False,                      # Toggle to check backpropagation gradients against numerical gradient
+    "pytorch" : False,                       # Toggle to compare against PyTorch trained NN
     "state" : 0                             # Seed used for generating random values, allows reporducable generation
 }
 # ========================= NEURAL NETWORK =========================
@@ -81,7 +82,7 @@ def normalise(raw_data):
         "joint_3_mean": j3_mean,
         "joint_3_std": j3_std
     }
-    return raw_data, norm_dict
+    return (raw_data, norm_dict)
 
 def denormalise(prediction, norm_dict):
     norm_prediction = []
@@ -89,15 +90,15 @@ def denormalise(prediction, norm_dict):
     # Check to see which type of joint the angle belongs to and denormalises it using the corresponding mean and standard deviation.
     for i in range(len(prediction)):
         if i % 3 == 0:
-            norm_prediction[i] = (prediction[i] * norm_dict["joint_1_std"]) + norm_dict["joint_1_mean"]
+            norm_prediction.append(float((prediction[i] * norm_dict["joint_1_std"]) + norm_dict["joint_1_mean"]))
         elif i % 3 == 1:
-            norm_prediction[i] = (prediction[i] * norm_dict["joint_2_std"]) + norm_dict["joint_2_mean"]
+            norm_prediction.append(float((prediction[i] * norm_dict["joint_2_std"]) + norm_dict["joint_2_mean"]))
         else:
-            norm_prediction[i] = (prediction[i] * norm_dict["joint_3_std"]) + norm_dict["joint_3_mean"]
+            norm_prediction.append(float((prediction[i] * norm_dict["joint_3_std"]) + norm_dict["joint_3_mean"]))
     return norm_prediction
 
-def data():
-    data_file = (Path(__file__).resolve().parent/ "Spider_GA" / "controllers" / "void" / "outputs"/ "final_ga_population_20261210_152920.txt") 
+def dataset():
+    data_file = (Path(__file__).resolve().parent/ "Spider_GA" / "controllers" / "void" / "outputs"/ "example_final_ga_population.txt") 
     #name of my ga file, route needs changing before/running.
 
     all_genes = []
@@ -115,10 +116,10 @@ def data():
     for i in range(NN_settings["ga_percentage"]):
         all_inputs = []
         all_outputs = []
-        current_input = []
         target_index = list(range(NN_settings["input_size"]))
 
         for j in range(NN_settings["input_size"], len(normalised_data[i])):
+            current_input = []
             for k in target_index:
                 current_input.append(normalised_data[i][k])
             current_output = normalised_data[i][target_index[-1]+1] 
@@ -133,7 +134,7 @@ def data():
     test_inputs = []
     test_outputs = []
 
-    for i in range(len(all_inputs)):
+    for i in range(len(all_inputs) - NN_settings["input_size"]):
         # if it's currently less than or equal to 70% of the data then it gets set for training, between 70% and 85% gets set forvalidation, and the rest gets set for testing
         if i <= len(all_inputs) * NN_settings["training_data_split"]: 
             train_inputs.append(all_inputs[i])
@@ -145,6 +146,7 @@ def data():
             test_inputs.append(all_inputs[i])
             test_outputs.append(all_outputs[i])
 
+
     data = {
          "training_inputs" : train_inputs,
          "training_outputs" : train_outputs,
@@ -155,47 +157,6 @@ def data():
          "norm_dict" : norm_dict
      }
     return data
-# ========================= NEURAL NETWORK =========================
-
-np.random.seed(NN_settings["state"]) # the random seed the NN simulation is run at
-
-# ---- Data ------------------------------------------------------------------
-# Take top 20%(can be a variable in settings e.g. NN_settings["GA_percentage"]) of final generation from GA
-# Normalise the joint angles to be on a comparable numerical scale. Normalise for each joint type
-# Currently angles are in different ranges so a higher range can have a larger impact on learning
-    # Find mean and standard deviation across all angles in the data set for each joint type. 3 means and 3 SD
-    # normalised x = (x - mean) / standard_deviation
-    # de-normalise predicted output using inverse function
-# Split each individual into input/output pairs using NN_settings["input_size"]
-    # input: steps 1-4, output: step 5
-    # input: steps 2-5, output: step 6
-    # ...
-    # input: steps 295-299, output: step 300
-# Split dataset into training, validation and test data
-
-def normalise(raw_data):
-    pass
-    # return dataset, norm_dict
-
-def denormalise(prediction):
-    pass
-    # return denormalised_output
-
-def data():
-    pass
-    # dataset, norm_dict = normalise(raw_data)
-    # data = {
-    #     "training_inputs" : train_inputs,
-    #     "training_outputs" : train_outputs,
-    #     "validation_inputs" : val_inputs,
-    #     "validation_outputs" : val_outputs,
-    #     "testing_inputs" : test_inputs,
-    #     "testing_outputs" : test_outputs,
-    #     "norm_dict" : norm_dict
-    # }
-    # return data
-
-# Function to de-normalise a 1x24 vector (a prediction)
 
 # ---- Network  -------------------------------------------------
 class MLP:
@@ -328,15 +289,23 @@ def train(nn, data, epochs, batch_size):
         order = np.random.permutation(len(data["training_inputs"]))                     # Random permutation of indexes for the training data
         for s in range(0, len(order), batch_size):
             batch_i = order[s:s + batch_size]                                           # List of indexes selected for the current batch
+            batch_inputs = np.array([data["training_inputs"][i] for i in batch_i])      # Batch of training inputs
+            batch_outputs = np.array([data["training_outputs"][i] for i in batch_i])
+            batch_inputs = batch_inputs.reshape(len(batch_inputs), (NN_settings["input_size"] * 24))
+            batch_outputs = batch_outputs.reshape(len(batch_outputs), 24)               
             # Calculate the activation history at every layer for each input in batch
-            activations = nn.forward(data["training_inputs"][batch_i])
+            activations = nn.forward(batch_inputs)
             # Calculate gradients of weights and biases for activations at each layer
-            gradients = nn.backward(activations, data["training_outputs"][batch_i])
+            gradients = nn.backward(activations, batch_outputs)
             # Update weights and biases using Adam optimisation
             nn.adam_step(gradients, NN_settings["learning_rate"])
         # Keep a history of loss from training and validation data for every epoch, used to plot over/underfitting
-        train_hist.append(nn.loss(data["training_inputs"], data["training_outputs"]))
-        val_hist.append(nn.loss(data["validation_inputs"], data["validation_outputs"]))
+        train_X = np.asarray(data["training_inputs"]).reshape(-1, (NN_settings["input_size"] * 24))
+        train_Y = np.asarray(data["training_outputs"])
+        train_hist.append(nn.loss(train_X, train_Y))
+        val_X = np.asarray(data["validation_inputs"]).reshape(-1, (NN_settings["input_size"] * 24))
+        val_Y = np.asarray(data["validation_outputs"])
+        val_hist.append(nn.loss(val_X, val_Y))
         # Print every x epoch
         print_every = max(1, epochs // 10)
         if epoch % print_every == 0 or epoch == 1:
@@ -346,25 +315,14 @@ def train(nn, data, epochs, batch_size):
                 f"val MSE={val_hist[-1]:.5f}"
                 )
     scratch_time = time.time() - t0         # Time it took to train the model
-    return scratch_time, train_hist, val_hist
+    return (scratch_time, train_hist, val_hist)
 
 # Measures loss of a trained model for the unseen testing data
 def test_model(nn, data):
-    test_loss = nn.loss(data["testing_inputs"], data["testing_outputs"])
+    test_X = np.asarray(data["testing_inputs"]).reshape(-1, (NN_settings["input_size"] * 24))
+    test_Y = np.asarray(data["testing_outputs"])
+    test_loss = nn.loss(test_X, test_Y)
     return test_loss
-
-## Runs predictions using validation data, denormalises them. Calculates MAE. Not sure wwhere to put or when to use.
-# pred_norm = net.predict(x_val)
-# pred = denorm(pred_norm)
-# total_err = 0.0
-# count = 0
-# for i in range(len(y_val)):
-#     for j in range(n_out):
-#         total_err = total_err + abs(pred[i, j] - y_val[i, j])
-#         count = count + 1
-# mean_abs_error = total_err / count
-# print(f"From-scratch NN: val MAE = {mean_abs_error:.4f} rad ({math.degrees(mean_abs_error):.2f} deg), "
-#       f"train time {scratch_time:.1f}s")
 
 # ---- Save model -----------------------------------------
 # Function to save the model parameters and values for reconstruction and write it to a file
@@ -372,9 +330,9 @@ def save_model(nn, data):
     save_dict = {}
     # Save each set of weights and biases, labelled with the layer
     for i, w in enumerate(nn.weights):
-        save_dict["weight_" + i] = w
+        save_dict["weight_" + str(i)] = w
     for i, b in enumerate(nn.biases):
-        save_dict["bias_" + i] = b
+        save_dict["bias_" + str(i)] = b
     # Network layer values saved for model reconstruction
     save_dict["n_layers"] = len(NN_settings["layer_sizes"])
     save_dict["layer_sizes"] = NN_settings["layer_sizes"]
@@ -386,19 +344,10 @@ def save_model(nn, data):
     save_dict["joint_3_mean"] = data["norm_dict"]["joint_3_mean"]
     save_dict["joint_3_std"] = data["norm_dict"]["joint_3_std"]
     # Save model to a file
-    filename = "spider_nn_model.npz"
-    np.savez(filename, **save_dict)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = f"spider_nn_model_{timestamp}.npz"
+    np.savez(os.path.join("nn_outputs", filename), **save_dict)
     print(f"Model saved to {filename}")
-
-
-# total_err = 0.0
-# count = 0
-# for k in range(n_vectors):
-#     for j in range(24):
-#         total_err = total_err + abs(nn_gait[k, j] - best_gait[k][j])
-#         count = count + 1
-# gait_mae = total_err / count
-# print(f"NN gait vs GA gait over {n_vectors} vectors: MAE = {gait_mae:.4f} rad. Saved nn_gait.csv")
 
 # ---- Comparison with PyTorch -------------------------------------------------
 # Testing function - Trains model with same data using PyTorch
@@ -444,13 +393,13 @@ def compare_pytorch(data):
             torch_pred = denormalise(network(xv).numpy())
         torch_val_mae = float(np.mean(np.abs(torch_pred - data["validation_outputs"])))
 
-        return torch_time, torch_val_mae
+        return (torch_time, torch_val_mae)
     except ImportError:
         print("PyTorch not installed in Webots' Python - skipping library comparison")
 
 # ---- Plots ---------------------------------------------------------------------
 # Define the function; nn, data, torch_hist, and output_dir have defaults so minimal arguments still work
-def plots(train_hist, val_hist, nn=None, data=None, torch_hist=None, output_dir="outputs"):
+def plots(train_hist, val_hist, nn=None, data=None, torch_hist=None, output_dir="nn_outputs"):
     try:
         import matplotlib
         matplotlib.use("Agg")
@@ -500,16 +449,16 @@ def plots(train_hist, val_hist, nn=None, data=None, torch_hist=None, output_dir=
         plt.tight_layout()
         # Save the figure inside output_dir at 150 DPI
         print(os.path.abspath("outputs"))
-        plt.savefig(os.path.join(output_dir, "nn_overfit_underfit.png"), dpi=150)
+        plt.savefig(os.path.join(output_dir, f"nn_overfit_underfit_{NN_settings['input_size']}_input_vectors.png"), dpi=150)
         # Close the figure to free memory
         plt.close()
 
         # Only build the prediction subplots if both the network and dataset dictionary are supplied
         if nn is not None and data is not None:
             # Extract validation input features from the data dictionary
-            x_val = data["validation_inputs"]
+            x_val = np.asarray(data["validation_inputs"]).reshape(-1, (NN_settings["input_size"] * 24))
             # Extract validation target joint angles from the data dictionary
-            y_val = data["validation_outputs"]
+            y_val = np.asarray(data["validation_outputs"])
             # Run validation inputs through the NN and denormalise back to radians
             pred_val = denormalise(nn.predict(x_val))
 
@@ -559,14 +508,21 @@ def plots(train_hist, val_hist, nn=None, data=None, torch_hist=None, output_dir=
         print("matplotlib not available - plot train_hist / val_hist separately")
 
 # Predicts a gait of size x from one starting input. Uses prediction in the next input to recursively predict a gait
-def predict_gait(nn, starting_gate, gait_size):
-    final_gait = [starting_gate]    # Final gait starts with initial gait input
-    input_gait = starting_gate      # Starting value for input gait
+def predict_gait(nn, data, starting_gait, gait_size):
+    # Final gait starts with denormalised initial gait input
+    final_gait = []
+    for vector in starting_gait:
+        vector = denormalise(vector, data["norm_dict"])
+        final_gait.append(vector)
+    input_gait = starting_gait     # Starting value for input gait
 
     while len(final_gait) != gait_size:
-        prediction = nn.predict(input_gait)         # Prediction
-        final_gait.append(prediction)               # Add prediction to final gait
-        input_gait = input_gait[1:] + prediction    # Add prediction to input for next nprediction
+        reshaped_gait = np.asarray(input_gait).reshape(1, (NN_settings["input_size"] * 24))
+        prediction = nn.predict(reshaped_gait)[0]            # Prediction
+        denorm_prediction = denormalise(prediction, data["norm_dict"])       # Denormalised prediction   
+        final_gait.append(denorm_prediction)            # Add denormalised prediction to final gait
+        # input_gait = input_gait[1:] + prediction        
+        input_gait = np.vstack((np.asarray(input_gait).reshape(NN_settings["input_size"], 24)[1:], prediction)) # Add prediction to input for next prediction
 
     # Output predicted gait to a text file
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S") 
@@ -576,18 +532,11 @@ def predict_gait(nn, starting_gate, gait_size):
         f.write(f"{final_gait}")
     print(f"Saved predicted gait to {filepath}")
 
-# ---- Compare in simulation ---------------------------------------------------
-## Needs to be in seperate py file or we combine GA and NN files
-## Remove "test" setting when code is moved
-# if nn_test:
-#     print("\nSimulation test (same fitness function):")
-#     print(f"  GA gait : fitness = {evaluate_gait(best_gait):.3f}")
-#     print(f"  NN gait : fitness = {evaluate_gait(nn_gait.tolist()):.3f}")
-
+#--- Main file execution-----------------------------------------------------
 
 def main():
     nn = MLP(NN_settings["layer_sizes"])     # Neural network object
-    data = data()                           # Data dictionary
+    data = dataset()                          # Data dictionary
 
     # Testing functions, can be toggled in NN_settings
     if NN_settings["gradient"]:
@@ -611,8 +560,8 @@ def main():
     print(f"Trained model tested. Loss on testing data: {test_loss}")
 
     # Use a trained model to output a 300 step gait using a single input. Outputs predicted gait to a text file.
-    predict_gait(nn, data["testing_inputs"][0], 300)
+    # Passing data dictionary for denormalisation data
+    predict_gait(nn, data, data["testing_inputs"][0], 300)
 
 if __name__ == "__main__":
     main()
-

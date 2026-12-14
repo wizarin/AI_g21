@@ -1,0 +1,46 @@
+### Mean Squared Error loss function
+Want to get the prediction as close the target as possible so this is the most appropriate loss function. 
+Compares each target join angle in the vector to its prediction, squares the loss and then calculates the mean squared loss across the whole vector.
+
+### Adam optimisation
+Computationally efficient - Moving averages mean it can estimate gradient behaviour without storing the entire history of gradients
+Adaptive learning rate is calculated for each parameter using the moving average of gradients to estimate direction of descent and the moving average of squared gradients to estimate scale of gradients. 
+This means the learning rate for each parameter adjusts how much the parameter changes based on the historical magnitude of its gradients.
+Momentum - Moving average of squared gradients accelerates convergence smoothly in the directions where gradients are consistent, reducing fluctuation during training.
+
+### Number of input neurons
+If using 4 vectors, they are consecutive steps in the gait, therefore they temporally related and can be processed together to provide the network with the recent gait history.
+4 vectors would be 96 input neurns because 4 vectors with 24 angles each means 4x24 = 96
+Gait history allows the network to learn patterns in changes to join positions throughout the gait. 
+The loss function will reward successful predictions
+Network training reinforces successful successive gait configurations
+### 8 input vectors
+Tested multiple input sizes and evaluated effect on prediction accuracy
+4 gives us a larger amount of training data but 8 achieves a better MSE, 16 converges too early into training
+
+### Number of neurons in hidden layers
+Hyperparameters start as 128 into 64. Test 64 into 32, 256 into 128
+Compare their validation MSE, training time and evidence of overfitting.
+Justify by using best results
+### Number of hidden layers
+128 has enough capacity to learn patterns
+64 compresses patterns into compact representation
+
+### Why ReLU?
+Allows the network to learn complex, non-linear relationships in the gait.
+Relationship between previous and next join angles is unlikely to be linear (The same previous angle won't produce the same next angle)
+Computationally efficient compared to sigmoid and tanh
+
+### Linear activation in output
+Output is a continuous numerical value(e.g. can be infinite values between -1.57 and 1.57)
+
+### Normalisation
+Three joint types have different ranges, meaning joints with a bigger range could have a higher impact on the patterns learned for joint angle relationships.
+Normalise input/output pairs in training. 
+	Each joint type uses the same scaling, Each joint angle maintains its relative difference to other angle. 
+	All angles are on comparable numerical scales
+
+### He initialization
+Xavier balances variance for symmetrical activation functions. ReLU is not symmetrical, on average 50% of activations from RelLU are 0.
+He accounts for non-linearity from ReLU when calculation variance in initial weights
+Using Xavier for output layer weights as it doesn't use ReLU
