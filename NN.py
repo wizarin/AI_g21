@@ -1,7 +1,6 @@
 import csv
-import random
 import numpy as np
-from datetime import time
+from datetime import time, datetime
 import os
 from pathlib import Path
 import ast
@@ -318,7 +317,7 @@ def gradient_check(net, X, Y, n_checks=8, h=1e-5):
           f"({label})")
 
 
-# ---- Training ---------------------------------------------------------------
+# ---- Training & Testing -------------------------------------------------------
 # Function to train a model
 def train(nn, data, epochs, batch_size):
     train_hist = []
@@ -349,9 +348,10 @@ def train(nn, data, epochs, batch_size):
     scratch_time = time.time() - t0         # Time it took to train the model
     return scratch_time, train_hist, val_hist
 
-## Denorm function should be defined next to normalisation function
-# def denorm(yn):
-#     return yn * y_std + y_mean
+# Measures loss of a trained model for the unseen testing data
+def test_model(nn, data):
+    test_loss = nn.loss(data["testing_inputs"], data["testing_outputs"])
+    return test_loss
 
 ## Runs predictions using validation data, denormalises them. Calculates MAE. Not sure wwhere to put or when to use.
 # pred_norm = net.predict(x_val)
@@ -386,7 +386,9 @@ def save_model(nn, data):
     save_dict["joint_3_mean"] = data["norm_dict"]["joint_3_mean"]
     save_dict["joint_3_std"] = data["norm_dict"]["joint_3_std"]
     # Save model to a file
-    np.savez("spider_nn_model.npz", **save_dict)
+    filename = "spider_nn_model.npz"
+    np.savez(filename, **save_dict)
+    print(f"Model saved to {filename}")
 
 
 # total_err = 0.0
@@ -439,7 +441,7 @@ def compare_pytorch(data):
                 torch_hist.append(float(val_loss))
         torch_time = time.time() - t0   # Time it took to train the model
         with torch.no_grad():
-            torch_pred = denorm(network(xv).numpy())
+            torch_pred = denormalise(network(xv).numpy())
         torch_val_mae = float(np.mean(np.abs(torch_pred - data["validation_outputs"])))
 
         return torch_time, torch_val_mae
@@ -556,6 +558,23 @@ def plots(train_hist, val_hist, nn=None, data=None, torch_hist=None, output_dir=
         # Inform the user that plotting was skipped
         print("matplotlib not available - plot train_hist / val_hist separately")
 
+# Predicts a gait of size x from one starting input. Uses prediction in the next input to recursively predict a gait
+def predict_gait(nn, starting_gate, gait_size):
+    final_gait = [starting_gate]    # Final gait starts with initial gait input
+    input_gait = starting_gate      # Starting value for input gait
+
+    while len(final_gait) != gait_size:
+        prediction = nn.predict(input_gait)         # Prediction
+        final_gait.append(prediction)               # Add prediction to final gait
+        input_gait = input_gait[1:] + prediction    # Add prediction to input for next nprediction
+
+    # Output predicted gait to a text file
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S") 
+    filename = f"predicted_gait_{timestamp}.txt"
+    filepath = os.path.join("nn_outputs", filename)
+    with open(filepath, "w") as f:
+        f.write(f"{final_gait}")
+    print(f"Saved predicted gait to {filepath}")
 
 # ---- Compare in simulation ---------------------------------------------------
 ## Needs to be in seperate py file or we combine GA and NN files
@@ -581,21 +600,19 @@ def main():
     train_time, train_hist, val_hist = train(nn, data, NN_settings["epochs"], NN_settings["batch"])
     print(f"Training complete. Time taken:{train_time}") # Include MAE?
 
+    # Output over/underfitting plots to png in outputs folder
+    plots(train_hist, val_hist)
+
     # Output trained parameters to text file in outputs folder
     save_model(nn, data)
 
-    # nn.test()
-        # Test trained model using training data
-        # Produce overfit/underfit graph in outputs folder, maybe in plots function
+    # Test trained model using testing data
+    test_loss = test_model(nn, data)
+    print(f"Trained model tested. Loss on testing data: {test_loss}")
 
-    # nn.predict_gait()
-        # Uses trained model to output a 300 step gait using first steps of best gait as input
-        # Use prediction as part of input for next prediction
-
-    plots(train_hist, val_hist)
-        # Output plots to outputs folder
+    # Use a trained model to output a 300 step gait using a single input. Outputs predicted gait to a text file.
+    predict_gait(nn, data["testing_inputs"][0], 300)
 
 if __name__ == "__main__":
-    train_hist = [1.0, 0.7, 0.5, 0.4, 0.3, 0.25, 0.2, 0.18, 0.15, 0.14, 0.12, 0.1]
-    val_hist = [1.2, 0.8, 0.6, 0.5, 0.45, 0.48, 0.52, 0.55, 0.6, 0.65, 0.7, 0.75]
-    plots(train_hist, val_hist)
+    main()
+

@@ -2,6 +2,11 @@
 
 A genetic algorithm (GA) that evolves a walking gait for an eight-legged spider robot in the Webots simulator. The GA runs inside a Webot Supervisor controller, scores each candidate gait by running it in a simulated environment. it saves the best gait found as well as logs and a fitness plot.
 
+## Running
+1. Put the controller file in your Webots controller folder and assign it to the spider robot.
+2. Open the world and start the simulation. The controller runs automatically.
+3. Progress prints to the Webots console once per generation
+
 ## How It Works
 
 ### Encoding
@@ -45,11 +50,6 @@ sideways = 	Absolute drift along the y axis (penalised)
 - It needs a GPS device named gps.
 - It needs 24 motors named <leg>_<joint>, for example L1_hip_joint, R4_knee_joint.
 - The robot must be able to reset its own translation and rotation fields.
-
-## Running
-1. Put the controller file in your Webots controller folder and assign it to the spider robot.
-2. Open the world and start the simulation. The controller runs automatically.
-3. Progress prints to the Webots console once per generation
 
 Evaluation is slow because every individual is simulated for 300 poses. The simulation is set to fast mode, and the total time scales with pop_size x generations
 
