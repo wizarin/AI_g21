@@ -3,6 +3,8 @@ import random
 import numpy as np
 from datetime import time
 import os
+from pathlib import Path
+import ast
 
 # ========================= NN SETTINGS (all tunable) =========================
 NN_settings = {
@@ -19,7 +21,141 @@ NN_settings = {
     "test" : True,                          # comapre GA and NN fitnesses in simulation
     "state" : 0                             # Seed used for generating random values, allows reporducable generation
 }
+# ========================= NEURAL NETWORK =========================
 
+np.random.seed(seed=0) # the random seed the NN simulation is run at
+
+# ---- Data ------------------------------------------------------------------
+# Take top 20%(can be a variable in settings e.g. NN_settings["GA_percentage"]) of final generation from GA
+# Normalise the joint angles to be on a comparable numerical scale. Normalise for each joint type
+# Currently angles are in different ranges so a higher range can have a larger impact on learning
+    # Find mean and standard deviation across all angles in the data set for each joint type. 3 means and 3 SD
+    # normalised_angle = (angle - mean) / std_dev
+    # angle = (normalised_angle * std_dev) + mean
+# Split each individual into input/output pairs using NN_settings["input_size"]
+    # input: steps 1-4, output: step 5
+    # input: steps 2-5, output: step 6
+    # ...
+    # input: steps 295-299, output: step 300
+# Split dataset into training, validation and test data
+
+#so variable = inline comment, otherwise line above. variable block = above aswell. thats fair. enjoy your break
+
+def normalise(raw_data):
+    joint1_list = []
+    joint2_list = []
+    joint3_list = []
+
+    for individual in raw_data:
+        for vector in individual:
+            #Check to see which type of joint the angle belongs to and adds it to the corresponding list.
+            for i in range(len(vector)):   
+                if i % 3 == 0:
+                    joint1_list.append(vector[i])
+                elif i % 3 == 1:
+                    joint2_list.append(vector[i])
+                else:
+                    joint3_list.append(vector[i])
+    j1_mean = np.mean(joint1_list)
+    j2_mean = np.mean(joint2_list)
+    j3_mean = np.mean(joint3_list)
+    j1_std = np.std(joint1_list)
+    j2_std = np.std(joint2_list)
+    j3_std = np.std(joint3_list)
+
+    # normalised_angle = (angle - mean) / std_dev
+    for individual in raw_data: 
+        for vector in individual:
+            # Checks to see which type of joint the angle belongs to and normalises it using the corresponding mean and standard deviation.
+            for i in range(len(vector)):
+                if i % 3 == 0:
+                    vector[i] = (vector[1] - j1_mean) / j1_std
+                elif i % 3 == 1:
+                    vector[i] = (vector[1] - j2_mean) / j2_std
+                else:
+                    vector[i] = (vector[i] - j3_mean) / j3_std
+    norm_dict = {
+        "joint_1_mean": j1_mean,
+        "joint_1_std": j1_std,
+        "joint_2_mean": j2_mean,
+        "joint_2_std": j2_std,
+        "joint_3_mean": j3_mean,
+        "joint_3_std": j3_std
+    }
+    return raw_data, norm_dict
+
+def denormalise(prediction, norm_dict):
+    norm_prediction = []
+    # denormalised angle = (normalised_angle * std_dev) + mean
+    # Check to see which type of joint the angle belongs to and denormalises it using the corresponding mean and standard deviation.
+    for i in range(len(prediction)):
+        if i % 3 == 0:
+            norm_prediction[i] = (prediction[i] * norm_dict["joint_1_std"]) + norm_dict["joint_1_mean"]
+        elif i % 3 == 1:
+            norm_prediction[i] = (prediction[i] * norm_dict["joint_2_std"]) + norm_dict["joint_2_mean"]
+        else:
+            norm_prediction[i] = (prediction[i] * norm_dict["joint_3_std"]) + norm_dict["joint_3_mean"]
+    return norm_prediction
+
+def data():
+    data_file = (Path(__file__).resolve().parent/ "Spider_GA" / "controllers" / "void" / "outputs"/ "final_ga_population_20261210_152920.txt") 
+    #name of my ga file, route needs changing before/running.
+
+    all_genes = []
+
+    with data_file.open("r", encoding="utf-8") as file:
+        for line in file:
+            if "genes=" not in line:
+                continue
+            genes_str = line.split("genes=", 1)[1].strip() # splits each line around the first "genes=". so the [1] means we take the 2nd half of the split.  
+            all_genes.append(ast.literal_eval(genes_str)) # takes that string and turns it into a list of lists of floats.
+            pass
+
+    normalised_data, norm_dict = normalise(all_genes)
+
+    for i in range(NN_settings["ga_percentage"]):
+        all_inputs = []
+        all_outputs = []
+        current_input = []
+        target_index = list(range(NN_settings["input_size"]))
+
+        for j in range(NN_settings["input_size"], len(normalised_data[i])):
+            for k in target_index:
+                current_input.append(normalised_data[i][k])
+            current_output = normalised_data[i][target_index[-1]+1] 
+            all_inputs.append(current_input)
+            all_outputs.append(current_output)
+            target_index = target_index[1:]+[j]
+
+    train_inputs = []
+    train_outputs = []
+    val_inputs = []
+    val_outputs = []
+    test_inputs = []
+    test_outputs = []
+
+    for i in range(len(all_inputs)):
+        # if it's currently less than or equal to 70% of the data then it gets set for training, between 70% and 85% gets set forvalidation, and the rest gets set for testing
+        if i <= len(all_inputs) * NN_settings["training_data_split"]: 
+            train_inputs.append(all_inputs[i])
+            train_outputs.append(all_outputs[i])
+        elif i < len(all_inputs) * (NN_settings["training_data_split"] + NN_settings["valid_data_split"]): 
+            val_inputs.append(all_inputs[i])
+            val_outputs.append(all_outputs[i])
+        else:
+            test_inputs.append(all_inputs[i])
+            test_outputs.append(all_outputs[i])
+
+    data = {
+         "training_inputs" : train_inputs,
+         "training_outputs" : train_outputs,
+         "validation_inputs" : val_inputs,
+         "validation_outputs" : val_outputs,
+         "testing_inputs" : test_inputs,
+         "testing_outputs" : test_outputs,
+         "norm_dict" : norm_dict
+     }
+    return data
 # ========================= NEURAL NETWORK =========================
 
 np.random.seed(NN_settings["state"]) # the random seed the NN simulation is run at
