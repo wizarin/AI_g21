@@ -2,10 +2,23 @@
 
 A genetic algorithm (GA) that evolves a walking gait for an eight-legged spider robot in the Webots simulator. The GA runs inside a Webot Supervisor controller, scores each candidate gait by running it in a simulated environment. it saves the best gait found as well as logs and a fitness plot.
 
-## Running
-1. Put the controller file in your Webots controller folder and assign it to the spider robot.
-2. Open the world and start the simulation. The controller runs automatically.
-3. Progress prints to the Webots console once per generation
+## Running in Webots
+1. Put the controller file(void.py) in your Webots controller folder(controllers).
+2. In protos/SpiderOctopod.proto, on line 14 change supervisor 'FALSE' to 'TRUE'
+2. Open the world and start the simulation. The GA runs automatically.
+3. Progress prints to the Webots console once per generation and creates output files when complete.
+
+## Outputs
+
+| File | Location | Contents |
+|------|----------|----------|
+| `best_ga_populations_<timestamp>.txt` | `outputs/` | Best fitness of each generation |
+| `avg_ga_populations_<timestamp>.txt` | `outputs/` | Average fitness of each generation |
+| `ga_populations_<timestamp>.txt` | `outputs/` | Every individual and its fitness for each generation |
+| `best_gait.csv` | controller folder | Best gait, one pose (24 angles) per row |
+| `best_chromosome.json` | controller folder | Best genes, fitness, and leg order |
+| `fitness_history.csv` | controller folder | Generation, best, average and worst fitness |
+| `fitness_plot.png` | controller folder | Plot of fitness over generations |
 
 ## How It Works
 
@@ -76,18 +89,6 @@ All settings live in `GA_settings`.
 | `standing_pos` | see file | The 24 joint angles of the standing pose |
  
 `evaluation_size` is defined in the settings but is not currently used.
-
-## Outputs
-
-| File | Location | Contents |
-|------|----------|----------|
-| `best_ga_populations_<timestamp>.txt` | `outputs/` | Best fitness of each generation |
-| `avg_ga_populations_<timestamp>.txt` | `outputs/` | Average fitness of each generation |
-| `ga_populations_<timestamp>.txt` | `outputs/` | Every individual and its fitness for each generation |
-| `best_gait.csv` | controller folder | Best gait, one pose (24 angles) per row |
-| `best_chromosome.json` | controller folder | Best genes, fitness, and leg order |
-| `fitness_history.csv` | controller folder | Generation, best, average and worst fitness |
-| `fitness_plot.png` | controller folder | Plot of fitness over generations |
 
 ## Known limitations
  

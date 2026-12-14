@@ -69,9 +69,9 @@ def normalise(raw_data):
             # Checks to see which type of joint the angle belongs to and normalises it using the corresponding mean and standard deviation.
             for i in range(len(vector)):
                 if i % 3 == 0:
-                    vector[i] = (vector[1] - j1_mean) / j1_std
+                    vector[i] = (vector[i] - j1_mean) / j1_std
                 elif i % 3 == 1:
-                    vector[i] = (vector[1] - j2_mean) / j2_std
+                    vector[i] = (vector[i] - j2_mean) / j2_std
                 else:
                     vector[i] = (vector[i] - j3_mean) / j3_std
     norm_dict = {
@@ -109,7 +109,6 @@ def dataset():
                 continue
             genes_str = line.split("genes=", 1)[1].strip() # splits each line around the first "genes=". so the [1] means we take the 2nd half of the split.  
             all_genes.append(ast.literal_eval(genes_str)) # takes that string and turns it into a list of lists of floats.
-            pass
 
     normalised_data, norm_dict = normalise(all_genes)
 
